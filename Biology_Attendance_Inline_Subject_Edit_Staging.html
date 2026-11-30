@@ -2633,6 +2633,7 @@
                 bioHistoryCloudOwner=auth.user.id;
                 bioHistoryCloudStatus='ok';
                 console.info('[History] Supabase attendance loaded (read-only):', bioHistoryCloud.length);
+                updateDropdowns();
                 renderRoomTabs();
                 renderHistoryTables();
                 return true;
@@ -2750,26 +2751,34 @@
 
     // Make scan selectors reflect the actual loaded student cards/history, even
     // when legacy `rooms` and `subjects` arrays are empty or stale.
+    // UI-only course/room choices. Do not change or persist rooms/subjects.
+    const bioGreenRooms = ['Green Economy 01 อังคารเช้า', 'Green Economy 02 พฤหัสบดีบ่าย'];
     function bioKnownScanRooms() {
-        const values = [
-            ...(Array.isArray(rooms) ? rooms : []),
+        const known = [
+            ...bioGreenRooms,
             ...(Array.isArray(students) ? students.map(s => s.room) : []),
             ...(Array.isArray(records) ? records.map(r => r.room) : []),
             ...(Array.isArray(bioHistoryCloud) ? bioHistoryCloud.map(r => r.room) : [])
         ];
-        return [...new Set(values.map(v => String(v ?? '').trim()).filter(Boolean))];
+        const used = new Set(known.map(v => String(v ?? '').trim()).filter(Boolean));
+        // Hide legacy placeholder rooms unless an actual student or record uses them.
+        for (const room of Array.isArray(rooms) ? rooms : []) {
+            const label = String(room ?? '').trim();
+            if (!label || used.has(label)) continue;
+            if (/^ชีววิทยา ปี [12] ห้อง 1$/.test(label)) continue;
+            used.add(label);
+        }
+        return [...used];
     }
     function bioKnownScanSubjects() {
-        const values = [
+        const known = [
+            'Green Economy',
             ...(Array.isArray(subjects) ? subjects : []),
             ...(Array.isArray(records) ? records.map(r => r.subject) : []),
             ...(Array.isArray(tasks) ? tasks.map(t => t.subject) : []),
             ...(Array.isArray(bioHistoryCloud) ? bioHistoryCloud.map(r => r.subject) : [])
         ];
-        // Existing room names identify the course; this only adds a dropdown
-        // option, it does NOT create/edit a subject or any attendance record.
-        if (bioKnownScanRooms().some(r => /green\s*economy/i.test(r))) values.push('Green Economy');
-        return [...new Set(values.map(v => String(v ?? '').trim()).filter(Boolean))];
+        return [...new Set(known.map(v => String(v ?? '').trim()).filter(Boolean))];
     }
     function bioFillSelector(id, items, withAll = false) {
         const element = document.getElementById(id);
@@ -2792,6 +2801,10 @@
         ['scan-att-subject', 'scan-asn-subject', 's-leave-subject'].forEach(id => bioFillSelector(id, subjectsAvailable));
         ['filter-subject-att', 'filter-subject-asn', 'leave-filter-subject'].forEach(id => bioFillSelector(id, subjectsAvailable, true));
         ['s-room', 'scan-att-room', 'scan-asn-room', 's-leave-room'].forEach(id => bioFillSelector(id, roomsAvailable));
+        // Prefer the actual Green Economy classroom on first opening the attendance form.
+        const attRoom = document.getElementById('scan-att-room');
+        if (attRoom && !attRoom.dataset.bioChosenByTeacher && roomsAvailable.includes(bioGreenRooms[0]))
+            attRoom.value = bioGreenRooms[0];
 
         // Add the correct room-derived default to the QR scan forms.
         // The teacher can still choose a different course manually.
@@ -2801,7 +2814,7 @@
         ]) {
             const room = document.getElementById(roomId);
             if (room && !room.dataset.bioRoomSubjectLinked) {
-                room.addEventListener('change', () => bioDefaultScanSubjectForRoom(roomId, subjectId));
+                room.addEventListener('change', () => { room.dataset.bioChosenByTeacher = '1'; bioDefaultScanSubjectForRoom(roomId, subjectId); });
                 room.dataset.bioRoomSubjectLinked = '1';
             }
             bioDefaultScanSubjectForRoom(roomId, subjectId);
