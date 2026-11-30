@@ -2564,7 +2564,9 @@
         let target = document.getElementById(tabId);
         if(target) target.classList.remove('hidden');
         
-        if(tabId === 't-history-att') { updateAttendanceChart(); updateAttendanceGenderChart(); void bioHistoryCloudLoad(); }
+        // Rebuild room tabs on every visit: data may arrive asynchronously from Firebase/Supabase.
+        if (['t-history-att','t-history-asn','t-exams','t-grades'].includes(tabId)) renderRoomTabs();
+        if(tabId === 't-history-att') { renderHistoryTables(); updateAttendanceChart(); updateAttendanceGenderChart(); void bioHistoryCloudLoad(); }
         if(tabId === 't-history-asn') { updateAssignmentChart(); updateAssignmentGenderChart(); }
         if(tabId === 't-leaves') { renderLeaves(); }
         if(tabId === 't-exams') { updateExamChart(); updateExamGenderChart(); }
@@ -2649,7 +2651,7 @@
     function bioHistoryCloudRender(table, subject, room, date, keyword) {
         if (!table || !bioSupaIsAdmin()) return;
         const visible=bioHistoryCloud.filter(r=>
-            (subject==='all'||r.subject===subject) && (!date||r.date===date) &&
+            bioHistoryMatchesSubject(r,subject) && (!date||r.date===date) &&
             (room==='all'||r.room===room) &&
             (()=>{const stu=students.find(s=>bioHistoryCloudText(s.id)===r.id);
                 return studentMatchesNameSearch(stu||{fname:r.name,id:r.id},keyword);})()
@@ -2674,8 +2676,37 @@
         }
     }
     function bioHistoryRoomNames() {
-        // Actual history and student membership take precedence over old placeholders.
-        return bioKnownScanRooms();
+        // Do not tie attendance/assessment/grades tabs to the editable classroom catalog.
+        // They need a stable list based on the roster AND historical entries.
+        const names = [
+            ...(Array.isArray(students) ? students.map(s => s.room) : []),
+            ...(Array.isArray(records) ? records.map(r => r.room) : []),
+            ...(Array.isArray(bioHistoryCloud) ? bioHistoryCloud.map(r => r.room) : []),
+            ...(Array.isArray(rooms) ? rooms : [])
+        ];
+        const known = new Map();
+        for (const v of names) {
+            const label = bioRoomLabel(v);
+            if (!label) continue;
+            const key = label.toLocaleLowerCase('en');
+            if (!known.has(key)) known.set(key, label);
+        }
+        // Show the actual teaching rooms first; keep other existing rooms accessible.
+        const preferred = ['Green Economy 01 อังคารเช้า', 'Green Economy 02 พฤหัสบดีบ่าย'];
+        const order = [...known.values()];
+        order.sort((a,b)=> {
+            const ai=preferred.findIndex(x=>x.toLocaleLowerCase('en')===a.toLocaleLowerCase('en'));
+            const bi=preferred.findIndex(x=>x.toLocaleLowerCase('en')===b.toLocaleLowerCase('en'));
+            return (ai<0?100:ai)-(bi<0?100:bi);
+        });
+        return order;
+    }
+    function bioHistoryMatchesSubject(record, selectedSubject) {
+        if (selectedSubject === 'all' || record.subject === selectedSubject) return true;
+        // Legacy Green Economy 01 attendance was mistakenly saved as General Biology.
+        // Include it when filtering Green Economy WITHOUT changing the stored subject.
+        return selectedSubject === 'Green Economy' &&
+               /^Green Economy 0[12]\b/i.test(String(record.room || ''));
     }
 
     function renderRoomTabs() {
@@ -2829,7 +2860,7 @@
         ['filter-act'].forEach(id => { if(document.getElementById(id)) document.getElementById(id).innerHTML = `<option value="all">ทั้งหมด</option>` + actHtml; });
     }
 
-    function renderTeacherData() { renderStudentList(); renderEduStudents(); renderHistoryTables(); renderLeaves(); renderExams(); renderGrades(); renderTeacherTasks(); renderActivityTable(); }
+    function renderTeacherData() { renderRoomTabs(); renderStudentList(); renderEduStudents(); renderHistoryTables(); renderLeaves(); renderExams(); renderGrades(); renderTeacherTasks(); renderActivityTable(); }
 
     function addNewSubject() { Swal.fire({title: 'เพิ่มวิชา', input: 'text', showCancelButton: true}).then(r => { if(r.value){ subjects.push(r.value); saveToCloud(); updateDropdowns(); }}); }
     
@@ -5289,7 +5320,7 @@
         if(attT) {
             attT.innerHTML = '';
             let filteredAtt = records.map((r, i) => ({...r, originalIndex: i})).reverse().filter(r => {
-                if (!(r.type === 'attendance' && (fsAttVal==='all'||r.subject===fsAttVal) && (!fdAttVal || r.date === fdAttVal))) return false;
+                if (!(r.type === 'attendance' && bioHistoryMatchesSubject(r,fsAttVal) && (!fdAttVal || r.date === fdAttVal))) return false;
                 let stu = students.find(s => String(s.id) === String(r.id));
                 return studentMatchesNameSearch(stu || {fname:r.name, id:r.id}, fnAttVal);
             });
@@ -5305,7 +5336,7 @@
                         let dailyRecs = recsInRoom.filter(r => r.date === d);
                         dailyRecs.forEach(r => {
                             let stuNumber = students.find(x => x.id === r.id)?.number||'-';
-                            let sAttAll = records.filter(x => x.type === 'attendance' && x.id === r.id && (fsAttVal==='all' || x.subject===fsAttVal));
+                            let sAttAll = records.filter(x => x.type === 'attendance' && x.id === r.id && bioHistoryMatchesSubject(x,fsAttVal));
                             let sAttTotal = sAttAll.length;
                             let sAttPres = sAttAll.filter(x => x.attStatus === 'มาเรียน' || x.attStatus === 'สาย').length;
                             let sPerc = sAttTotal === 0 ? 100 : Math.floor((sAttPres / sAttTotal) * 100);
