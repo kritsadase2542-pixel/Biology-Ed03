@@ -2673,12 +2673,8 @@
         }
     }
     function bioHistoryRoomNames() {
-        const result = new Set();
-        for (const name of rooms || []) if (String(name || '').trim()) result.add(String(name).trim());
-        for (const student of students || []) if (String(student.room || '').trim()) result.add(String(student.room).trim());
-        for (const record of records || []) if (String(record.room || '').trim()) result.add(String(record.room).trim());
-        for (const record of bioHistoryCloud) if (record.room) result.add(record.room);
-        return [...result];
+        // Actual history and student membership take precedence over old placeholders.
+        return bioKnownScanRooms();
     }
 
     function renderRoomTabs() {
@@ -2752,23 +2748,12 @@
     // Make scan selectors reflect the actual loaded student cards/history, even
     // when legacy `rooms` and `subjects` arrays are empty or stale.
     // UI-only course/room choices. Do not change or persist rooms/subjects.
-    const bioGreenRooms = ['Green Economy 01 อังคารเช้า', 'Green Economy 02 พฤหัสบดีบ่าย'];
     function bioKnownScanRooms() {
-        const known = [
-            ...bioGreenRooms,
-            ...(Array.isArray(students) ? students.map(s => s.room) : []),
-            ...(Array.isArray(records) ? records.map(r => r.room) : []),
-            ...(Array.isArray(bioHistoryCloud) ? bioHistoryCloud.map(r => r.room) : [])
-        ];
-        const used = new Set(known.map(v => String(v ?? '').trim()).filter(Boolean));
-        // Hide legacy placeholder rooms unless an actual student or record uses them.
-        for (const room of Array.isArray(rooms) ? rooms : []) {
-            const label = String(room ?? '').trim();
-            if (!label || used.has(label)) continue;
-            if (/^ชีววิทยา ปี [12] ห้อง 1$/.test(label)) continue;
-            used.add(label);
-        }
-        return [...used];
+        // Current catalog/roster only; historical records belong in History,
+        // and must not silently recreate a classroom after its deletion.
+        return [...new Set([...(Array.isArray(rooms) ? rooms : []),
+            ...(Array.isArray(students) ? students.map(s=>s.room) : [])]
+            .map(v=>String(v??'').trim()).filter(Boolean))];
     }
     function bioKnownScanSubjects() {
         const known = [
@@ -2870,74 +2855,101 @@
     }
 
     function addNewRoom() { Swal.fire({title: 'เพิ่มห้องเรียน', input: 'text', showCancelButton: true}).then(r => { if(r.value){ rooms.push(r.value); saveToCloud(); updateDropdowns(); }}); }
+    // Remove a classroom and its student cards together. Historical evidence is retained.
+    // This is a staged feature: Firebase/Sheets/Supabase may require separate reconciliation.
+    function bioRoomRemovalBackup(selectedRooms) {
+        const selected = new Set(selectedRooms);
+        const backup = {
+            reason: 'classroom-student-removal', exportedAt: new Date().toISOString(),
+            teacher: activeTeacherUsername, removedRooms: selectedRooms,
+            completeTeacherSnapshot: bioSupaPayload(),
+            selectedStudents: students.filter(s => selected.has(s.room)),
+            affectedRecords: records.filter(r => selected.has(r.room)),
+            affectedCloudHistory: bioHistoryCloud.filter(r => selected.has(r.room))
+        };
+        const blob = new Blob([JSON.stringify(backup, null, 2)], {type:'application/json'});
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'biology-before-delete-rooms-' + new Date().toISOString().replace(/[:.]/g,'-') + '.json';
+        document.body.appendChild(link); link.click(); link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+    }
     function deleteRoom() {
-        if(rooms.length === 0) return Swal.fire('ไม่มีข้อมูล', 'ไม่มีห้องเรียนให้ลบ', 'info');
-        let roomCheckboxes = rooms.map(r => `<label style="display:block; text-align:left; cursor:pointer; padding:5px; border-bottom:1px solid #eee;"><input type="checkbox" class="bulk-room-checkbox" value="${r}"> ${r}</label>`).join('');
-        let htmlContent = `<div style="text-align:left;">
-            <label style="cursor:pointer; color:#2980b9; font-weight:bold;">
-                <input type="checkbox" onchange="let cb = document.querySelectorAll('.bulk-room-checkbox'); for(let i=0; i<cb.length; i++) cb[i].checked = this.checked;"> เลือกทั้งหมด
-            </label>
-            <div style="max-height:200px; overflow-y:auto; border:1px solid #ccc; padding:10px; margin-top:10px; border-radius:5px;">${roomCheckboxes}</div>
-        </div>`;
-
-        Swal.fire({ 
-            title: 'เลือกห้องที่ต้องการลบ', 
-            html: htmlContent, 
-            showCancelButton: true,
-            confirmButtonText: 'ลบห้องที่เลือก',
-            cancelButtonText: 'ยกเลิก',
-            confirmButtonColor: '#e74c3c',
-            preConfirm: () => {
-                let selected = Array.from(document.querySelectorAll('.bulk-room-checkbox:checked')).map(cb => cb.value);
-                if(selected.length === 0) {
-                    Swal.showValidationMessage('กรุณาเลือกอย่างน้อย 1 ห้อง');
-                    return false;
-                }
+        if (!activeTeacherUsername || currentStudentEmail) {
+            return Swal.fire('ไม่มีสิทธิ์', 'กรุณาเข้าสู่ระบบอาจารย์ก่อน', 'warning');
+        }
+        const available = [...new Set([...(rooms || []), ...(students || []).map(s => s.room)])]
+            .map(r => String(r ?? '').trim()).filter(Boolean);
+        if (!available.length) return Swal.fire('ไม่มีห้องเรียน', 'ยังไม่มีห้องให้ลบ', 'info');
+        const area = document.createElement('div');
+        area.style.textAlign = 'left';
+        const note = document.createElement('p');
+        note.textContent = 'เลือกห้องที่ต้องการลบ: ลบชื่อห้องและบัตรนักศึกษาทุกคนในห้อง พร้อมสำรองข้อมูลก่อนลบ แต่เก็บประวัติเช็กชื่อ คะแนน และงานเดิมไว้';
+        area.appendChild(note);
+        const selectAll = document.createElement('label');
+        selectAll.style.cssText = 'display:block;padding:6px 0;font-weight:bold';
+        const all = document.createElement('input'); all.type='checkbox';
+        all.addEventListener('change',()=>area.querySelectorAll('.bio-room-cascade-choice').forEach(x=>x.checked=all.checked));
+        selectAll.append(all,document.createTextNode(' เลือกทั้งหมด'));area.appendChild(selectAll);
+        for(const room of available) {
+            const count = students.filter(s => s.room === room).length;
+            const recordCount = records.filter(r => r.room === room).length + bioHistoryCloud.filter(r => r.room === room).length;
+            const row = document.createElement('label');
+            row.style.cssText = 'display:block;padding:8px 0;border-bottom:1px solid #eee';
+            const checkbox=document.createElement('input');
+            checkbox.type='checkbox'; checkbox.className='bio-room-cascade-choice';checkbox.value=room;
+            row.append(checkbox,document.createTextNode(` ${room} — นักศึกษา ${count} คน, ประวัติ ${recordCount} รายการ (เก็บประวัติ)`));
+            area.appendChild(row);
+        }
+        Swal.fire({title:'ลบห้องเรียนพร้อมนักศึกษา',html:area,width:650,
+            icon:'warning',showCancelButton:true,confirmButtonText:'ตรวจสอบก่อนลบ',cancelButtonText:'ยกเลิก',
+            confirmButtonColor:'#b84935',preConfirm:()=>{
+                const selected=[...area.querySelectorAll('.bio-room-cascade-choice:checked')].map(x=>x.value);
+                if(!selected.length){Swal.showValidationMessage('กรุณาเลือกห้องอย่างน้อย 1 ห้อง');return false;}
                 return selected;
             }
-        }).then(async r => {
-            if(r.isConfirmed && r.value) {
-                const selectedRooms = r.value;
-                const studentsToDelete = students.filter(s => selectedRooms.includes(s.room));
-                const deletedEmails = new Set(studentsToDelete.map(s => String(s.email || '').trim()).filter(Boolean));
-                const deletedIds = new Set(studentsToDelete.map(s => String(s.id || '').trim()).filter(Boolean));
-
-                // ลบนักศึกษาทั้งหมดในห้องที่เลือก
-                students = students.filter(s => !selectedRooms.includes(s.room));
-
-                // ลบประวัติที่ผูกกับนักศึกษาที่ถูกลบ โดยคงข้อมูลของผู้ที่ยังมีอยู่ในระบบ
-                deletedEmails.forEach(email => {
-                    if (!students.some(s => String(s.email || '').trim() === email)) {
-                        records = records.filter(rec => String(rec.email || '').trim() !== email);
-                        leaves = leaves.filter(leave => String(leave.email || '').trim() !== email);
-                        submissions = submissions.filter(sub => String(sub.email || '').trim() !== email);
-                        delete grades[email];
-                        if (exams.scores) delete exams.scores[email];
-                        if (exams.publishedIndividuals) delete exams.publishedIndividuals[email];
-                    }
-                });
-
-                deletedIds.forEach(id => {
-                    if (!students.some(s => String(s.id || '').trim() === id) &&
-                        !eduStudents.some(s => String(s.id || '').trim() === id)) {
-                        activityRecords = activityRecords.filter(rec => String(rec.studentId || '').trim() !== id);
-                    }
-                });
-
-                // ลบชื่อห้องออกจากรายการห้องเรียน
-                rooms = rooms.filter(rm => !selectedRooms.includes(rm));
-
-                saveToLocal();
-                updateDropdowns();
-                renderTeacherData();
-
-                const saved = await saveToCloud();
-                if (saved) {
-                    Swal.fire('สำเร็จ', `ลบห้องเรียน ${selectedRooms.length} ห้อง และนักศึกษา ${studentsToDelete.length} คนเรียบร้อยแล้ว`, 'success');
-                } else {
-                    Swal.fire('แจ้งเตือน', 'ลบข้อมูลบนหน้าจอแล้ว แต่ Cloud ยังไม่ได้ยืนยันการบันทึก กรุณาตรวจสอบการเชื่อมต่อ', 'info');
-                }
+        }).then(async result=>{
+            if(!result.isConfirmed || !result.value) return;
+            const selectedRooms=result.value;
+            const selected=new Set(selectedRooms);
+            const count=students.filter(s=>selected.has(s.room)).length;
+            const confirm=await Swal.fire({title:'ยืนยันการลบข้อมูลนักศึกษา',
+                html:`<p>ห้องเรียน <b>${selectedRooms.length}</b> ห้อง / นักศึกษา <b>${count}</b> คน</p>`+
+                '<p>ประวัติการเช็กชื่อ คะแนนสอบ และงานที่ส่งจะถูกเก็บไว้</p><p>พิมพ์คำว่า <b>ลบ</b> เพื่อยืนยัน</p>',
+                input:'text',inputPlaceholder:'ลบ',showCancelButton:true,
+                confirmButtonText:'สำรองข้อมูลและลบ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#b84935',
+                inputValidator:value => value === 'ลบ' ? undefined : 'กรุณาพิมพ์คำว่า ลบ'
+            });
+            if(!confirm.isConfirmed) return;
+            // Download the full snapshot for manual recovery before touching any arrays.
+            try {bioRoomRemovalBackup(selectedRooms);} catch(err) {
+                return Swal.fire('ไม่สามารถสำรองข้อมูลได้','ยกเลิกการลบเพื่อป้องกันข้อมูลสูญหาย','error');
             }
+            // Do not remove historic records, assessment evidence or submissions.
+            // Remove only roster entries and room labels in the teacher snapshot.
+            students=students.filter(s=>!selected.has(s.room));
+            rooms=rooms.filter(room=>!selected.has(room));
+            saveToLocal();updateDropdowns();renderTeacherData();
+            // Force Firebase write, independently of Google Sheets status.
+            let realtimeOk=false;
+            try {realtimeOk=await firebaseSyncTeacherData();}
+            catch(err){console.warn('Room removal Firebase sync:',err);}
+            const cloudResult=await saveToCloud();
+            // Async Supabase snapshot write is best-effort, and NOT an atomic delete
+            // from the normalized `biology_students` table.
+            let supabaseOk=null;
+            if(bioSupaIsAdmin() && bioSupaReadyTeacher===activeTeacherUsername) {
+                supabaseOk=await bioSupaPush(false);
+            }
+            const message=`ลบจากรายชื่อนักศึกษาในเว็บไซต์ ${count} คนแล้ว`+
+                (realtimeOk ? ' • Firebase บันทึกสำเร็จ' : ' • Firebase ยังไม่ยืนยัน')+
+                (cloudResult ? ' • Cloud สำเร็จ' : ' • Sheets/Cloud ยังไม่ยืนยัน')+
+                (supabaseOk===true ? ' • Snapshot Supabase สำเร็จ' :
+                    supabaseOk===false ? ' • Supabase ยังไม่ยืนยัน' : '');
+            await Swal.fire({title:'ผลการลบห้องเรียน',text:message+
+                ' — โปรดตรวจสอบฐานข้อมูลนักศึกษา Supabase แยกต่างหากก่อนถือว่าลบครบทุกระบบ',
+                icon:realtimeOk?'info':'warning'});
         });
     }
 
