@@ -2748,14 +2748,64 @@
     function setGradeRoom(room) { currentGradeRoom = room; renderRoomTabs(); renderGrades(); }
     function setEduYear(year) { currentEduYear = year; renderEduYearTabs(); renderEduStudents(); }
 
+    // Make scan selectors reflect the actual loaded student cards/history, even
+    // when legacy `rooms` and `subjects` arrays are empty or stale.
+    function bioKnownScanRooms() {
+        const values = [
+            ...(Array.isArray(rooms) ? rooms : []),
+            ...(Array.isArray(students) ? students.map(s => s.room) : []),
+            ...(Array.isArray(records) ? records.map(r => r.room) : []),
+            ...(Array.isArray(bioHistoryCloud) ? bioHistoryCloud.map(r => r.room) : [])
+        ];
+        return [...new Set(values.map(v => String(v ?? '').trim()).filter(Boolean))];
+    }
+    function bioKnownScanSubjects() {
+        const values = [
+            ...(Array.isArray(subjects) ? subjects : []),
+            ...(Array.isArray(records) ? records.map(r => r.subject) : []),
+            ...(Array.isArray(tasks) ? tasks.map(t => t.subject) : []),
+            ...(Array.isArray(bioHistoryCloud) ? bioHistoryCloud.map(r => r.subject) : [])
+        ];
+        // Existing room names identify the course; this only adds a dropdown
+        // option, it does NOT create/edit a subject or any attendance record.
+        if (bioKnownScanRooms().some(r => /green\s*economy/i.test(r))) values.push('Green Economy');
+        return [...new Set(values.map(v => String(v ?? '').trim()).filter(Boolean))];
+    }
+    function bioFillSelector(id, items, withAll = false) {
+        const element = document.getElementById(id);
+        if (!element) return;
+        const previous = element.value;
+        element.replaceChildren();
+        if (withAll) element.add(new Option('ทั้งหมด', 'all'));
+        for (const value of items) element.add(new Option(value, value));
+        if (items.includes(previous) || (withAll && previous === 'all')) element.value = previous;
+    }
+    function bioDefaultScanSubjectForRoom(roomSelectId, subjectSelectId) {
+        const room = document.getElementById(roomSelectId);
+        const subject = document.getElementById(subjectSelectId);
+        if (!room || !subject || !/green\s*economy/i.test(room.value)) return;
+        if ([...subject.options].some(o => o.value === 'Green Economy')) subject.value = 'Green Economy';
+    }
     function updateDropdowns() {
-        let subHtml = subjects.map(s => `<option value="${s}">${s}</option>`).join('');
-        ['scan-att-subject', 'scan-asn-subject', 's-leave-subject'].forEach(id => { if(document.getElementById(id)) document.getElementById(id).innerHTML = subHtml; });
-        ['filter-subject-att', 'filter-subject-asn', 'leave-filter-subject'].forEach(id => { if(document.getElementById(id)) document.getElementById(id).innerHTML = `<option value="all">ทั้งหมด</option>` + subHtml; });
+        const subjectsAvailable = bioKnownScanSubjects();
+        const roomsAvailable = bioKnownScanRooms();
+        ['scan-att-subject', 'scan-asn-subject', 's-leave-subject'].forEach(id => bioFillSelector(id, subjectsAvailable));
+        ['filter-subject-att', 'filter-subject-asn', 'leave-filter-subject'].forEach(id => bioFillSelector(id, subjectsAvailable, true));
+        ['s-room', 'scan-att-room', 'scan-asn-room', 's-leave-room'].forEach(id => bioFillSelector(id, roomsAvailable));
 
-        let roomHtml = rooms.map(r => `<option value="${r}">${r}</option>`).join('');
-        ['s-room', 'scan-att-room', 'scan-asn-room', 's-leave-room'].forEach(id => { if(document.getElementById(id)) document.getElementById(id).innerHTML = roomHtml; });
-        
+        // Add the correct room-derived default to the QR scan forms.
+        // The teacher can still choose a different course manually.
+        for (const [roomId, subjectId] of [
+            ['scan-att-room', 'scan-att-subject'],
+            ['scan-asn-room', 'scan-asn-subject']
+        ]) {
+            const room = document.getElementById(roomId);
+            if (room && !room.dataset.bioRoomSubjectLinked) {
+                room.addEventListener('change', () => bioDefaultScanSubjectForRoom(roomId, subjectId));
+                room.dataset.bioRoomSubjectLinked = '1';
+            }
+            bioDefaultScanSubjectForRoom(roomId, subjectId);
+        }
         updateActivityDropdowns();
         renderRoomTabs();
     }
