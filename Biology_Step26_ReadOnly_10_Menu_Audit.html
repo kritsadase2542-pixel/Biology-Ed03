@@ -1,0 +1,69 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Biology Step 26 — ตรวจข้อมูลทั้ง 10 เมนู (อ่านอย่างเดียว)</title><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<style>body{font-family:system-ui,'Sarabun',sans-serif;color:#193c34;background:#eff7f2;margin:0;padding:20px}main{max-width:960px;margin:auto}section{background:white;border-radius:14px;padding:20px;margin:15px 0;box-shadow:0 2px 9px #18362b12}h1{font-size:1.5rem}h2{font-size:1.12rem}input{box-sizing:border-box;width:100%;padding:11px;border:1px solid #b8d1c5;border-radius:8px;font:inherit;margin:5px 0 9px}label{display:block}button{border:0;border-radius:8px;padding:11px 15px;background:#327b63;color:white;cursor:pointer;font-weight:700;margin:5px 6px 5px 0}button:disabled{opacity:.5;cursor:not-allowed}button.alt{background:#394f5a}table{width:100%;border-collapse:collapse}td,th{padding:10px;border-bottom:1px solid #e0ece5;text-align:left;vertical-align:top}#status{white-space:pre-wrap;background:#f0f8f3;padding:12px;border-radius:8px}small,.muted{color:#556d60}.warn{color:#9b5b14}code{word-break:break-word}#details{white-space:pre-wrap;background:#f4f8f5;padding:12px;border-radius:8px} .scroll{overflow:auto}</style></head><body><main>
+<h1>🧬 Biology — Step 26: ตรวจข้อมูลระบบจริงทั้ง 10 เมนู</h1><p><strong>โหมดอ่านอย่างเดียว 100%</strong> หน้านี้ไม่บันทึก ไม่อัปเดต และไม่ลบข้อมูลใด ๆ ไม่เพิ่มนักศึกษาและไม่เขียนทับคะแนนหรือประวัติ</p>
+<section><h2>1. เชื่อมบัญชี Supabase Auth ของ Biology</h2><label>อีเมล Supabase Auth<input type="email" id="email" autocomplete="username" placeholder="บัญชีที่เข้า Step 25 ได้"></label><label>รหัสผ่าน Supabase Auth<input type="password" id="password" autocomplete="current-password"></label><button id="login">เข้าสู่ระบบ</button><button class="alt" id="logout" disabled>ออกจากระบบ</button><p id="status" role="status">กำลังตรวจเซสชัน...</p><small>บัญชี Supabase Auth ไม่ใช่บัญชี GitHub หรือ Supabase Dashboard</small></section>
+<section><h2>2. ตรวจยอดจากฐานข้อมูลหลัก</h2><button id="run" disabled>ตรวจทั้ง 10 เมนู (อ่านอย่างเดียว)</button><div class="scroll"><table><thead><tr><th>ข้อมูลจาก Supabase</th><th>ยอดที่อ่านได้</th><th>หมายเหตุ</th></tr></thead><tbody id="base"><tr><td colspan="3">ยังไม่ตรวจข้อมูล</td></tr></tbody></table></div></section>
+<section><h2>3. ประเมินข้อมูลแต่ละเมนูจาก Snapshot ของอาจารย์</h2><p class="muted">อ่าน <code>biology_teacher_snapshots</code> โดยใช้คีย์ <code>admin</code> (บัญชีอาจารย์ของแอปเดิม) ตัวเลขศูนย์หมายถึงใน Snapshot นี้ไม่มีรายการ หรืออาจยังไม่ได้ซิงก์ ไม่ได้แปลว่าฐานต้นทางถูกลบ</p><div class="scroll"><table><thead><tr><th>เมนู</th><th>ข้อมูลที่พบใน Snapshot</th><th>ผลเบื้องต้น</th></tr></thead><tbody id="menus"><tr><td colspan="3">ยังไม่ตรวจข้อมูล</td></tr></tbody></table></div><p id="snapshot" class="muted"></p></section>
+<section><h2>4. ข้อสรุปและความปลอดภัย</h2><p id="details">ยังไม่มีผลตรวจ</p><p class="warn"><strong>โปรดอย่าเพิ่งปิด Firebase หรือแทนที่ index.html</strong> การอ่านผ่าน Supabase ได้ไม่ได้ยืนยันว่าทุกเมนูบันทึก/แก้ไข/ลบได้ครบหรือซิงก์กับ Firebase แล้ว</p></section>
+</main><script>
+'use strict';
+const URL_PROJECT='https://ficccgakuciwkpzbhpwk.supabase.co';
+const PUBLIC_KEY='sb_publishable_Fd5KCIVH6wGX6386leUwFg_KjCR7g5n';
+const $=id=>document.getElementById(id);
+const client=window.supabase?.createClient(URL_PROJECT,PUBLIC_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}});
+let user=null,busy=false;
+const specs=[
+ ['biology_students','ข้อมูลนักศึกษา (ฐานรายคน)'],
+ ['biology_rooms','ทะเบียนห้องเรียน'],
+ ['biology_subjects','ทะเบียนรายวิชา'],
+ ['biology_attendance','ประวัติเช็กชื่อเดิม'],
+ ['biology_attendance_live','รายการเช็กชื่อระบบ live'],
+ ['biology_teacher_snapshots','Snapshot ระบบอาจารย์'],
+ ['biology_activities','กิจกรรม (ข้อมูลที่ย้ายแล้ว)']
+];
+const menuDefs=[
+ ['1. นักศึกษา',['students']],
+ ['2. เช็กชื่อ',['records']],
+ ['3. ส่งงาน',['tasks','submissions']],
+ ['4. ประวัติการมาเรียน',['records']],
+ ['5. ประวัติการส่งงาน',['submissions','records']],
+ ['6. ใบลา',['leaves']],
+ ['7. คะแนนสอบ',['exams']],
+ ['8. ตัดเกรด',['grades']],
+ ['9. กิจกรรม / อบรม',['activities','activityRecords']],
+ ['10. ทะเบียนนักศึกษา',['eduStudents']]
+];
+function status(s){$('status').textContent=s;}
+function active(){ $('run').disabled=!user||busy;$('login').disabled=!!user||busy;$('logout').disabled=!user||busy; }
+function td(tr,s){const c=document.createElement('td');c.textContent=String(s);tr.append(c);}
+async function getUser(){const {data,error}=await client.auth.getUser();if(error||!data?.user)throw Error('กรุณาเข้าสู่ Supabase Auth');user=data.user;active();return user;}
+async function guard(fn){if(!client){status('โหลด Supabase library ไม่ได้');return;}busy=true;active();try{await fn();}catch(e){status('❌ '+(e.message||String(e)));}finally{busy=false;active();}}
+$('login').onclick=()=>guard(async()=>{const email=$('email').value.trim(),password=$('password').value;if(!email||!password)throw Error('กรุณากรอกอีเมลและรหัสผ่าน');const {error}=await client.auth.signInWithPassword({email,password});$('password').value='';if(error)throw error;await getUser();status('✅ เชื่อม Supabase Auth ได้แล้ว • คลิกตรวจทั้ง 10 เมนู');});
+$('logout').onclick=()=>guard(async()=>{await client.auth.signOut();user=null;status('ออกจากระบบแล้ว');$('base').replaceChildren();$('menus').replaceChildren();$('snapshot').textContent='';$('details').textContent='ยังไม่มีผลตรวจ';});
+async function readCount(table){const {count,error}=await client.from(table).select('*',{count:'exact',head:true});return error?{count:null,error:error.message}:{count,error:null};}
+function valueCount(v){if(Array.isArray(v))return v.length;if(v && typeof v==='object')return Object.keys(v).length;return v===undefined?'ไม่มีคีย์':'มีค่า';}
+$('run').onclick=()=>guard(async()=>{
+ await getUser();$('base').replaceChildren();$('menus').replaceChildren();
+ status('กำลังตรวจยอดข้อมูลจากฐานจริง (ไม่เปลี่ยนข้อมูล)...');
+ const results=await Promise.all(specs.map(async([t,label])=>({table:t,label,...await readCount(t)})));
+ for(const result of results){const tr=document.createElement('tr');td(tr,result.label);td(tr,result.error?'อ่านไม่ได้':result.count);td(tr,result.error?result.error:'อ่านเฉพาะยอด ไม่เปิดเผยข้อมูลรายคน');$('base').append(tr);}
+ const {data:rows,error:err}=await client.from('biology_teacher_snapshots').select('teacher_key,payload,updated_at').eq('teacher_key','admin').limit(1);
+ const snapshot=rows?.[0];
+ if(err){$('snapshot').textContent='อ่าน Snapshot ไม่ได้: '+err.message;}
+ else if(!snapshot){$('snapshot').textContent='ไม่พบ Snapshot teacher_key=admin • ต้องตรวจบัญชี/คีย์อาจารย์ก่อน ไม่ควรสรุปว่าข้อมูลหาย';}
+ else{
+  $('snapshot').textContent='อัปเดต Snapshot ล่าสุด: '+new Date(snapshot.updated_at).toLocaleString('th-TH');
+  const payload=snapshot.payload||{};
+  for(const [menu,keys] of menuDefs){const tr=document.createElement('tr');td(tr,menu);td(tr,keys.map(k=>k+': '+valueCount(payload[k])).join(' • '));td(tr,keys.every(k=>Object.hasOwn(payload,k))?'พบโครงสร้างใน Snapshot — ยังไม่ยืนยันการบันทึก':'ไม่มีบางคีย์ใน Snapshot — ตรวจต้นทางต่อ');$('menus').append(tr);}
+ }
+ const student=results.find(r=>r.table==='biology_students'),history=results.find(r=>r.table==='biology_attendance');
+ const lines=[
+ 'ตรวจยอดจากฐานจริง: นักศึกษา '+(student?.error?'อ่านไม่ได้':student?.count)+' รายการ / ประวัติเก่า '+(history?.error?'อ่านไม่ได้':history?.count)+' รายการ',
+ 'ตัวเลขฐานจริงอาจเปลี่ยนจาก 79 / 53 หลังใช้งานใหม่: ต้องตรวจความแตกต่าง ไม่แก้ไขอัตโนมัติ',
+ 'ข้อจำกัด: Snapshot อาจล้าสมัย ข้อมูลคะแนนและเกรดอาจมีอยู่ใน Firebase หรือใน payload ของ Snapshot เท่านั้น',
+ 'ขั้นถัดไป: ตรวจการเชื่อมฟังก์ชันบันทึกของแต่ละเมนูบนสำเนาทดลองก่อนสลับฐานข้อมูลหลัก'
+ ];
+ $('details').textContent=lines.join('\n');status('✅ ตรวจแบบอ่านอย่างเดียวเสร็จแล้ว • โปรดส่งภาพตารางยอดและรายการเมนู (ไม่ต้องส่งรหัสผ่าน)');
+});
+(async()=>{if(!client){status('❌ ไม่พบไลบรารี Supabase');return;}const {data}=await client.auth.getSession();if(data?.session){try{await getUser();status('✅ พบเซสชันจาก Step 25 แล้ว • กดตรวจทั้ง 10 เมนู');}catch(e){status('กรุณาเข้าสู่ระบบใหม่');}}else status('กรุณาเข้าสู่ระบบ Supabase Auth');active();})();
+</script></body></html>
