@@ -289,7 +289,12 @@
             </div>
 
             <h3>💳 บัตรประจำตัวนักศึกษา (พิมพ์ยกห้องได้)</h3>
-            <div id="student-room-tabs" style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;background:#f4ebf9;padding:15px;border-radius:10px;border:2px dashed #9b59b6;margin:12px 0 20px"></div>
+            <div id="student-room-tabs" data-room-selector-version="20261206-v2" style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center;background:#f4ebf9;padding:15px;border-radius:10px;border:2px dashed #9b59b6;margin:12px 0 20px">
+                <span style="width:100%;text-align:center;font-weight:700;color:#5c3476">🏫 เลือกดูบัตรนักศึกษาตามห้องเรียน <small style="font-size:11px;font-weight:400">(รุ่นปรับปรุง 2)</small></span>
+                <button type="button" class="btn-primary" onclick="bioSetStudentCardRoom('all')">🏫 ดูทุกห้องรวมกัน</button>
+                <button type="button" class="btn-info" onclick="bioSetStudentCardRoom('Green Economy 01 อังคารเช้า')">📁 Green Economy 01 อังคารเช้า</button>
+                <button type="button" class="btn-info" onclick="bioSetStudentCardRoom('Green Economy 02 พฤหัสบดีบ่าย')">📁 Green Economy 02 พฤหัสบดีบ่าย</button>
+            </div>
             <div id="student-list"></div>
         </div>
 
@@ -2844,6 +2849,10 @@
         if (hasUnassigned) names.push('ไม่ระบุห้อง');
         if (currentStudentCardRoom !== 'all' && !names.includes(currentStudentCardRoom)) currentStudentCardRoom = 'all';
         root.replaceChildren();
+        const label = document.createElement('span');
+        label.style.cssText = 'width:100%;text-align:center;font-weight:700;color:#5c3476';
+        label.textContent = '🏫 เลือกดูบัตรนักศึกษาตามห้องเรียน (รุ่นปรับปรุง 2)';
+        root.appendChild(label);
         const addButton = (name, title, icon) => {
             const button = document.createElement('button');
             button.type = 'button';
