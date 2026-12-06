@@ -2204,6 +2204,9 @@
         recordSuccessfulLogin('teacher', found.username, found.name);
         updateDropdowns(); renderTeacherData();
         await bioSupaRestoreSession();
+        // On teacher login, explicitly activate the student tab and render its cards immediately.
+        // This is the same refresh path previously triggered only by switching menus.
+        showTeacherTab('t-students');
         void bioStep21BackgroundAudit();
         void bioHistoryCloudLoad();
         Swal.fire({ title:'สำเร็จ!', text:`ยินดีต้อนรับ ${found.name}`, icon:'success', timer:900, showConfirmButton:false });
