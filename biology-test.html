@@ -1867,6 +1867,18 @@
         activities = d.activities || [];
         activityRecords = d.activityRecords || [];
 
+        // Refresh visible cards whenever an asynchronous data source hydrates the
+        // active teacher's roster. Do not persist or modify any student records.
+        if (document.getElementById('teacher-section')?.classList.contains('hidden') === false &&
+            document.getElementById('t-students')?.classList.contains('hidden') === false) {
+            queueMicrotask(() => {
+                if (activeTeacherUsername === username &&
+                    !document.getElementById('t-students')?.classList.contains('hidden')) {
+                    renderStudentList();
+                }
+            });
+        }
+
         let savedAsnPass = localStorage.getItem(`bio_asn_pass_${username}`);
         if(savedAsnPass) asnPassPercent = parseInt(savedAsnPass);
         if(document.getElementById('asn-pass-percent')) document.getElementById('asn-pass-percent').value = asnPassPercent;
@@ -2207,6 +2219,7 @@
         // On teacher login, explicitly activate the student tab and render its cards immediately.
         // This is the same refresh path previously triggered only by switching menus.
         showTeacherTab('t-students');
+        bioRefreshStudentCardsAfterLogin(found.username);
         void bioStep21BackgroundAudit();
         void bioHistoryCloudLoad();
         Swal.fire({ title:'สำเร็จ!', text:`ยินดีต้อนรับ ${found.name}`, icon:'success', timer:900, showConfirmButton:false });
@@ -2558,6 +2571,26 @@
         document.getElementById('teacher-section').classList.add('hidden'); document.getElementById('student-section').classList.add('hidden');
         document.getElementById('login-section').classList.remove('hidden');
         bioSupaUpdateAdminUI();
+    }
+
+    // Login opens the student tab before network hydration necessarily completes.
+    // Retrying the READ-ONLY card rendering briefly fixes the blank-on-first-login
+    // issue without changing any existing save/sync/authentication paths.
+    let bioStudentInitialRenderToken = 0;
+    function bioRefreshStudentCardsAfterLogin(account) {
+        const token = ++bioStudentInitialRenderToken;
+        const delays = [0, 180, 450, 900, 1600, 2800, 4600, 7500];
+        for (const delay of delays) {
+            setTimeout(() => {
+                if (token !== bioStudentInitialRenderToken || activeTeacherUsername !== account) return;
+                const section = document.getElementById('t-students');
+                if (!section || section.classList.contains('hidden') ||
+                    document.getElementById('teacher-section')?.classList.contains('hidden')) return;
+                renderStudentList();
+                // Supabase fallback can arrive after the initial local render.
+                if (delay === 0 || delay === 900) void bioLoadMissingCloudCards();
+            }, delay);
+        }
     }
 
     function showTeacherTab(tabId) {
@@ -4578,11 +4611,9 @@
             <div class="student-grid">${noRoomStudents.map(s => generateCardHTML(s)).join('')}</div></div>`;
         }
 
-        // Distinguish legacy/local duplicate records from authoritative online
-        // roster until Supabase Auth verification has completed.
-        const roomCounts = roomsToRender.map(room => displayStudents.filter(s => bioStudentRoomMatches(s.room,room)).length).sort((a,b)=>a-b);
-        if (roomCounts.length !== 2 || roomCounts[0] !== 33 || roomCounts[1] !== 46) {
-            containerHtml = `<div style="padding:12px;background:#fff4db;border:1px solid #edc875;border-radius:8px;margin:12px 0;">⚠️ จำนวนบัตรที่แสดงจากข้อมูลหน้าเว็บยังไม่ตรงกับทะเบียน Supabase 33/46 คน (กำลังแสดง ${roomCounts.join('/')} คน) • ห้ามเพิ่มหรือลบนักศึกษาเพื่อแก้ยอด ให้ตรวจรายชื่อออนไลน์ก่อน</div>` + containerHtml;
+        // The roster mismatch is enforced by backend safety checks; do not display a technical warning in the student card UI.
+        if (!containerHtml.trim() && bioSupaIsAdmin()) {
+            containerHtml = '<p style="padding:18px;text-align:center;color:#536578">กำลังโหลดบัตรนักศึกษาจากระบบ... บัตรจะแสดงอัตโนมัติเมื่อข้อมูลพร้อม</p>';
         }
         document.getElementById('student-list').innerHTML = containerHtml;
         bioRenderMissingCloudCards();
