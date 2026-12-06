@@ -7029,9 +7029,8 @@
             }
         });
     }
-</script>
 
-<script>
+/* ===== Student Supabase Auth and access registry, staging ===== */
 /* Biology Student Auth Integration (staging): teacher card writes are confirmed
    against access registry before committing to browser; student login uses Supabase Auth.
    Firebase and existing class data are intentionally untouched. */
@@ -7178,7 +7177,7 @@
     }catch(e){status.textContent='เข้าใช้ไม่ได้: '+e.message;Swal.fire('เข้าสู่ระบบไม่สำเร็จ',e.message,'error');}
   };
 })();
-
 </script>
+
 </body>
 </html>
