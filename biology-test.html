@@ -1911,7 +1911,7 @@
                 const teacherTitle = document.querySelector('#teacher-section h2');
                 if (teacherTitle) teacherTitle.innerHTML = `👨‍🏫ระบบอาจารย์ผู้สอน ${teacherInfo.name} 🔬`;
                 updateDropdowns(); renderTeacherData();
-                bioSupaRestoreSession();
+                void bioCompleteStudentLandingAfterAuth(teacherInfo.username);
                 if (firebaseAuth) firebaseAuth.onAuthStateChanged(user => {
                     if (user && activeTeacherUsername===teacherInfo.username && !currentStudentEmail) startBioTeacherAutoSync();
                 });
@@ -2233,7 +2233,9 @@
         }
         recordSuccessfulLogin('teacher', found.username, found.name);
         // Session/backup checks remain unchanged, but now run independently.
-        void bioSupaRestoreSession().catch(err => console.warn('[Dashboard] Supabase session:',err));
+        // IMPORTANT: the card lookup must run AFTER Supabase Auth session restoration.
+        // Previously it ran only when the user switched away and back to Students.
+        void bioCompleteStudentLandingAfterAuth(found.username);
         void bioStep21BackgroundAudit();
         void bioHistoryCloudLoad();
         Swal.fire({ title:'สำเร็จ!', text:`ยินดีต้อนรับ ${found.name}`, icon:'success', timer:900, showConfirmButton:false });
@@ -2604,6 +2606,36 @@
             if (node.textContent.length < 280 && node.textContent.includes('ไม่ตรงกับทะเบียน')) node.remove();
         }
     }
+    // Roster-first login completion. This ONLY reads data and paints student cards.
+    // It never writes to localStorage, Firebase, snapshots or biology_students.
+    let bioLandingAuthRun = 0;
+    async function bioCompleteStudentLandingAfterAuth(account) {
+        const run = ++bioLandingAuthRun;
+        // getSession can be asynchronous even when a valid login was persisted.
+        // The card fetch used to race this call and silently return without cards.
+        const waits = [0, 900, 2200, 4500, 8000, 12000];
+        for (const wait of waits) {
+            if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+            if (run !== bioLandingAuthRun || activeTeacherUsername !== account || currentStudentEmail) return;
+            if (document.getElementById('teacher-section')?.classList.contains('hidden')) return;
+            try {
+                await bioSupaRestoreSession();
+                if (bioSupaIsAdmin() && bioSupa) await bioLoadMissingCloudCards();
+            } catch (error) {
+                console.warn('[Dashboard] Card hydration retry:', error);
+            }
+            if (run !== bioLandingAuthRun || activeTeacherUsername !== account) return;
+            // Never force-switch the teacher away from a menu they deliberately chose.
+            if (!document.getElementById('t-students')?.classList.contains('hidden')) {
+                try { renderStudentList(); } catch (e) { console.warn('[Dashboard] Card rendering:',e); }
+            }
+            const hasCards = !!document.getElementById('student-list')?.querySelector('.student-card');
+            if (hasCards) return;
+            // The Firebase teacher-roster listener may also load records; give it time.
+        }
+        console.warn('[Dashboard] Cards unavailable after authentication and roster retries');
+    }
+
     function bioRefreshStudentCardsAfterLogin(account) {
         const token = ++bioStudentInitialRenderToken;
         if (bioStudentLandingTimer) clearInterval(bioStudentLandingTimer);
@@ -7164,22 +7196,57 @@
     return {client:bioSupa,user:data.user};
   }
   async function saveRegistry(rows){
-    const {client,user}=await teacherClient();
-    const payload=rows.map(s=>({
-      teacher_id:user.id,student_code:norm(s.id),display_name:norm([s.fname,s.lname].filter(Boolean).join(' ')),
-      email:emailNorm(s.email),room_name:norm(s.room)
-    }));
-    if(payload.some(s=>!s.student_code||!s.display_name||!s.room_name||!validEmail(s.email)))throw Error('ข้อมูลชื่อ รหัส ห้องเรียน หรืออีเมลไม่ครบ/ไม่ถูกต้อง');
-    const seen=new Set();for(const s of payload){if(seen.has(s.student_code)||seen.has(s.email))throw Error('พบรหัสหรืออีเมลซ้ำในชุดข้อมูล');seen.add(s.student_code);seen.add(s.email);}
-    for(let i=0;i<payload.length;i+=50){
-      const part=payload.slice(i,i+50);
-      const {error}=await client.from('biology_student_access_registry').upsert(part,{onConflict:'teacher_id,student_code'});
-      if(error)throw Error('บันทึกทะเบียนออนไลน์ไม่สำเร็จ: '+error.message);
-      const {data, error:readError}=await client.from('biology_student_access_registry').select('student_code,email').eq('teacher_id',user.id).in('student_code',part.map(s=>s.student_code));
-      if(readError||!data||part.some(p=>!data.some(d=>d.student_code===p.student_code&&d.email===p.email)))throw Error('บันทึกแล้วแต่ตรวจอ่านกลับจาก Supabase ไม่ครบ หยุดเพื่อป้องกันข้อมูลไม่ตรง');
-    }
+    const {client}=await teacherClient();
+    if(!Array.isArray(rows)||!rows.length||rows.length>100) throw Error('ต้องมีนักศึกษา 1–100 คนต่อครั้ง');
+    // Atomic backend operation writes both canonical biology_students and access registry.
+    // It will fail and roll back if an email, room, ID, or teacher role is invalid.
+    const {data,error}=await client.rpc('biology_register_teacher_students',
+      {p_students:rows,p_expected_new:rows.length});
+    if(error) throw Error('ฐานข้อมูลไม่ยืนยันการเพิ่มนักศึกษา: '+error.message);
+    if(Number(data?.added)!==rows.length) throw Error('อ่านผลการเพิ่มนักศึกษาจาก Supabase ไม่ตรง');
+    const {data:check,error:checkErr}=await client.from('biology_students')
+      .select('student_code,room_name').in('student_code',rows.map(x=>String(x.id).trim()));
+    if(checkErr||rows.some(x=>!(check||[]).some(c=>c.student_code===String(x.id).trim()&&c.room_name===String(x.room).trim())))
+      throw Error('บันทึกสำเร็จแต่ตรวจอ่านทะเบียนนักศึกษาไม่ครบ กรุณาตรวจฐานข้อมูลก่อนกดเพิ่มซ้ำ');
+    return data;
   }
   window.bioAccessSave = saveRegistry;
+  // One-time reconcile for the two verified local-only students in the Thursday class.
+  // Does not update existing rows, delete anything, or touch attendance/grades/snapshots.
+  async function reconcileMissingLocalStudents(){
+    try {
+      const {client,user}=await teacherClient();
+      const {data:online,error}=await client.from('biology_students')
+          .select('student_code').eq('owner_id',user.id).limit(500);
+      if(error) throw error;
+      const codes=new Set((online||[]).map(x=>norm(x.student_code)));
+      const missing=(Array.isArray(students)?students:[]).filter(s=>norm(s.id)&&!codes.has(norm(s.id)));
+      if(missing.length===0) return Swal.fire('ตรงกันแล้ว','ไม่มีบัตรนักศึกษาที่ขาดจาก Supabase','success');
+      if(missing.length>2) throw Error('พบรายชื่อที่ขาดมากกว่า 2 คน • หยุดเพื่อป้องกันเพิ่มข้อมูลผิด');
+      const summary=missing.map(s=>[s.id,s.fname,s.lname,s.room,s.email].map(norm).join(' | ')).join('\n');
+      if(missing.some(s=>!validEmail(emailNorm(s.email)))) throw Error('มีนักศึกษาที่ยังไม่มีอีเมลที่ถูกต้อง กรุณาแก้บัตรก่อน');
+      const ok=await Swal.fire({title:'ตรวจรายชื่อก่อนเพิ่ม Supabase',
+        text:'มี '+missing.length+' คนที่อยู่ในหน้าเว็บแต่ไม่อยู่ในตารางนักศึกษาออนไลน์\n'+summary,
+        icon:'question',showCancelButton:true,confirmButtonText:'เพิ่มเฉพาะคนที่ขาด',cancelButtonText:'ยกเลิก'});
+      if(!ok.isConfirmed) return;
+      Swal.fire({title:'กำลังบันทึกข้อมูลออนไลน์',allowOutsideClick:false,didOpen:()=>Swal.showLoading()});
+      const {data:result,error:writeError}=await client.rpc('biology_register_teacher_students',
+        {p_students:missing,p_expected_new:missing.length});
+      if(writeError) throw writeError;
+      if(Number(result?.added)!==missing.length)throw Error('จำนวนที่บันทึกไม่ตรง • กรุณาตรวจออนไลน์');
+      const {count,error:countErr}=await client.from('biology_students').select('*',{count:'exact',head:true}).eq('owner_id',user.id);
+      if(countErr) throw countErr;
+      Swal.fire('ซิงก์สำเร็จ','เพิ่มเฉพาะผู้ที่ขาด '+missing.length+' คน • นักศึกษาออนไลน์รวม '+count+' คน','success');
+    }catch(e){Swal.fire('ยังไม่ซิงก์',''+(e?.message||e),'error');}
+  }
+  const adminPanelForReconcile=document.getElementById('bio-supabase-panel');
+  if(adminPanelForReconcile && !document.getElementById('bio-reconcile-missing')){
+     const btn=document.createElement('button');btn.id='bio-reconcile-missing';btn.type='button';
+     btn.className='btn-info';btn.textContent='ตรวจและซิงก์นักศึกษาที่ขาด (ไม่ลบข้อมูล)';
+     btn.onclick=reconcileMissingLocalStudents;
+     adminPanelForReconcile.appendChild(btn);
+  }
+
   const oldSaveStu = typeof saveStu==='function'?saveStu:null;
   if(oldSaveStu){saveStu=async function(number,fname,lname,id,email,room,gender,qr,image){
     const info={number,fname,lname,id:norm(id),email:emailNorm(email),room,gender,qrUrl:qr,imageBase64:image};
