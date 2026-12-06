@@ -2214,13 +2214,26 @@
         let teacherTitle = document.querySelector('#teacher-section h2');
         if(teacherTitle) teacherTitle.innerHTML = `👨‍🏫ระบบอาจารย์ผู้สอน ${found.name} 🔬`;
 
-        recordSuccessfulLogin('teacher', found.username, found.name);
-        updateDropdowns(); renderTeacherData();
-        await bioSupaRestoreSession();
-        // On teacher login, explicitly activate the student tab and render its cards immediately.
-        // This is the same refresh path previously triggered only by switching menus.
-        showTeacherTab('t-students');
+        // Show the student-card dashboard synchronously on the first login.
+        // Cloud-auth restoration and auxiliary panel rendering must not block this.
+        try {
+            showTeacherTab('t-students');
+        } catch (err) {
+            console.warn('[Dashboard] Initial tab setup failed; render cards directly:', err);
+            const studentTab = document.getElementById('t-students');
+            if (studentTab) studentTab.classList.remove('hidden');
+            try { renderStudentList(); } catch (renderErr) { console.warn('[Dashboard] Initial card render:', renderErr); }
+        }
         bioRefreshStudentCardsAfterLogin(found.username);
+        // Do not allow errors or latency from other menus to interrupt the landing page.
+        try { updateDropdowns(); } catch (err) { console.warn('[Dashboard] Dropdown refresh:',err); }
+        try { renderTeacherData(); } catch (err) {
+            console.warn('[Dashboard] Other menu render:',err);
+            try { renderStudentList(); } catch (_) {}
+        }
+        recordSuccessfulLogin('teacher', found.username, found.name);
+        // Session/backup checks remain unchanged, but now run independently.
+        void bioSupaRestoreSession().catch(err => console.warn('[Dashboard] Supabase session:',err));
         void bioStep21BackgroundAudit();
         void bioHistoryCloudLoad();
         Swal.fire({ title:'สำเร็จ!', text:`ยินดีต้อนรับ ${found.name}`, icon:'success', timer:900, showConfirmButton:false });
@@ -2627,6 +2640,18 @@
         };
         refresh();
         bioStudentLandingTimer = setInterval(refresh, 500);
+        // The initial login may have started before the cloud roster was available.
+        // Refresh again when the page becomes visible; no data is mutated.
+        if (!window.__bioCardFocusRefreshBound) {
+            window.__bioCardFocusRefreshBound = true;
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden && activeTeacherUsername && !currentStudentEmail &&
+                    !document.getElementById('t-students')?.classList.contains('hidden')) {
+                    try { renderStudentList(); } catch (err) { console.warn('[Dashboard] Visibility refresh:',err); }
+                    void bioLoadMissingCloudCards();
+                }
+            });
+        }
     }
 
     function showTeacherTab(tabId) {
