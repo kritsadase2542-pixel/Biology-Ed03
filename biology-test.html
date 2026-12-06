@@ -1917,6 +1917,7 @@
                 });
                 const savedTeacherTab = savedTeacherSession.tabId || localStorage.getItem('bio_teacher_active_tab_v1') || 't-students';
                 showTeacherTab(savedTeacherTab);
+                if (savedTeacherTab === 't-students') bioRefreshStudentCardsAfterLogin(teacherInfo.username);
             }
         }
 
@@ -2573,24 +2574,59 @@
         bioSupaUpdateAdminUI();
     }
 
-    // Login opens the student tab before network hydration necessarily completes.
-    // Retrying the READ-ONLY card rendering briefly fixes the blank-on-first-login
-    // issue without changing any existing save/sync/authentication paths.
+    // Student landing page: keep the original dashboard, but render its cards as
+    // soon as the already-existing local/Firebase/Supabase roster becomes ready.
+    // READ ONLY: this watcher does not write any student, room, or attendance data.
     let bioStudentInitialRenderToken = 0;
+    let bioStudentLandingTimer = null;
+    let bioStudentLandingLastSignature = '';
+    const bioStudentMismatchNotice = 'จำนวนบัตรที่แสดงจากข้อมูลหน้าเว็บ';
+    function bioRemoveStudentTechnicalNotice() {
+        // The previous technical warning is unsuitable for the card/dashboard UI.
+        // Keep all backend count checks; only remove this exact visual message.
+        const root = document.getElementById('student-list');
+        if (!root) return;
+        for (const node of root.querySelectorAll('p,div,aside')) {
+            if (!node.textContent.includes(bioStudentMismatchNotice)) continue;
+            if (node.textContent.length < 280 && node.textContent.includes('ไม่ตรงกับทะเบียน')) node.remove();
+        }
+    }
     function bioRefreshStudentCardsAfterLogin(account) {
         const token = ++bioStudentInitialRenderToken;
-        const delays = [0, 180, 450, 900, 1600, 2800, 4600, 7500];
-        for (const delay of delays) {
-            setTimeout(() => {
-                if (token !== bioStudentInitialRenderToken || activeTeacherUsername !== account) return;
-                const section = document.getElementById('t-students');
-                if (!section || section.classList.contains('hidden') ||
-                    document.getElementById('teacher-section')?.classList.contains('hidden')) return;
+        if (bioStudentLandingTimer) clearInterval(bioStudentLandingTimer);
+        bioStudentLandingLastSignature = '';
+        let ticks = 0;
+        const refresh = () => {
+            if (token !== bioStudentInitialRenderToken || activeTeacherUsername !== account ||
+                document.getElementById('teacher-section')?.classList.contains('hidden')) {
+                clearInterval(bioStudentLandingTimer);
+                bioStudentLandingTimer = null;
+                return;
+            }
+            const section = document.getElementById('t-students');
+            if (!section || section.classList.contains('hidden')) return;
+            const root = document.getElementById('student-list');
+            if (!root) return;
+            const roster = Array.isArray(students) ? students : [];
+            const signature = roster.map(s => String(s.id || '') + ':' + String(s.room || '')).join('|');
+            const cardsShown = root.querySelectorAll('.student-card').length;
+            // Don't interrupt an already populated card dashboard or user edits.
+            // Rebuild only on fresh roster data or when cards are still missing.
+            if (signature !== bioStudentLandingLastSignature || (cardsShown === 0 && roster.length)) {
+                bioStudentLandingLastSignature = signature;
                 renderStudentList();
-                // Supabase fallback can arrive after the initial local render.
-                if (delay === 0 || delay === 900) void bioLoadMissingCloudCards();
-            }, delay);
-        }
+            }
+            bioRemoveStudentTechnicalNotice();
+            if ((ticks === 0 || ticks === 5 || ticks === 20) && bioSupaIsAdmin()) {
+                void bioLoadMissingCloudCards();
+            }
+            if (++ticks >= 120) { // 60 seconds is enough for normal cloud hydration.
+                clearInterval(bioStudentLandingTimer);
+                bioStudentLandingTimer = null;
+            }
+        };
+        refresh();
+        bioStudentLandingTimer = setInterval(refresh, 500);
     }
 
     function showTeacherTab(tabId) {
@@ -4617,6 +4653,7 @@
         }
         document.getElementById('student-list').innerHTML = containerHtml;
         bioRenderMissingCloudCards();
+        bioRemoveStudentTechnicalNotice();
     }
 
     function renderEduStudents() {
@@ -7213,5 +7250,6 @@
 })();
 </script>
 
+<!-- Biology card dashboard hotfix 2026-12-06: render on data hydration, hide technical notice only. -->
 </body>
 </html>
