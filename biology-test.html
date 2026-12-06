@@ -289,6 +289,7 @@
             </div>
 
             <h3>💳 บัตรประจำตัวนักศึกษา (พิมพ์ยกห้องได้)</h3>
+            <div id="student-room-tabs" style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;background:#f4ebf9;padding:15px;border-radius:10px;border:2px dashed #9b59b6;margin:12px 0 20px"></div>
             <div id="student-list"></div>
         </div>
 
@@ -1607,6 +1608,7 @@
     
     let html5QrcodeScanner = null; 
     let activeScannerType = null; 
+    let currentStudentCardRoom = 'all';
     let currentHistoryAttRoom = 'all';
     let currentHistoryAsnRoom = 'all';
     let currentLeaveRoom = 'all';
@@ -2828,6 +2830,30 @@
             if (!catalog.has(key)) catalog.set(key, label);
         }
         return [...catalog.values()].sort((a,b) => a.localeCompare(b,'th'));
+    }
+    // Filter cards in menu 1 only. No changes to the persisted roster or snapshots.
+    function bioSetStudentCardRoom(room) {
+        currentStudentCardRoom = room;
+        renderStudentList();
+    }
+    function bioRenderStudentRoomTabs() {
+        const root = document.getElementById('student-room-tabs');
+        if (!root) return;
+        const names = bioRosterRooms();
+        const hasUnassigned = students.some(s => !String(s?.room || '').trim());
+        if (hasUnassigned) names.push('ไม่ระบุห้อง');
+        if (currentStudentCardRoom !== 'all' && !names.includes(currentStudentCardRoom)) currentStudentCardRoom = 'all';
+        root.replaceChildren();
+        const addButton = (name, title, icon) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = currentStudentCardRoom === name ? 'btn-primary' : 'btn-info';
+            button.textContent = icon + ' ' + title;
+            button.addEventListener('click', () => bioSetStudentCardRoom(name));
+            root.appendChild(button);
+        };
+        addButton('all', 'ดูทุกห้องรวมกัน', '🏫');
+        for (const room of names) addButton(room, room, '📁');
     }
     function bioHistoryRoomNames() { return bioRosterRooms(); }
     function bioStudentRoomMatches(a,b) { return bioRoomLabel(a) === bioRoomLabel(b); }
@@ -4576,7 +4602,7 @@
         if (existing) existing.remove();
         if (!bioCloudCardCache.length) return;
         const knownCodes = new Set(students.map(s => String(s.id ?? '').trim()));
-        const missing = bioCloudCardCache.filter(s => !knownCodes.has(s.id));
+        const missing = bioCloudCardCache.filter(s => !knownCodes.has(s.id) && (currentStudentCardRoom === 'all' || bioStudentRoomMatches(s.room, currentStudentCardRoom)));
         if (!missing.length) return;
         const wrapper = document.createElement('section');
         wrapper.id = 'bio-supa-card-recovery';
@@ -4674,6 +4700,7 @@
     }
 
     function renderStudentList() {
+        bioRenderStudentRoomTabs();
         let containerHtml = '';
 
         // รวมทั้งห้องที่ตั้งไว้ในระบบและห้องที่ติดมากับข้อมูลนักศึกษา
@@ -4681,7 +4708,7 @@
         // Step 31C: The old room registry can contain alternate labels for the
         // same class. Use the normalized roster room catalog only, never merge
         // it with legacy `rooms` (that previously duplicated a class heading).
-        let roomsToRender = bioRosterRooms();
+        let roomsToRender = currentStudentCardRoom === 'all' ? bioRosterRooms() : [currentStudentCardRoom];
         // Read-only display dedupe by student code; never delete persisted rows.
         const visibleByCode = new Map();
         for (const s of students) {
@@ -4699,7 +4726,7 @@
 
         let noRoomStudents = displayStudents.filter(s => !String(s.room || '').trim())
             .sort((a,b) => (parseInt(a.number)||999) - (parseInt(b.number)||999));
-        if (noRoomStudents.length > 0) {
+        if (noRoomStudents.length > 0 && (currentStudentCardRoom === 'all' || currentStudentCardRoom === 'ไม่ระบุห้อง')) {
             containerHtml += `<div class="room-group"><div class="room-header"><span>🏫 ห้อง: ไม่ระบุ (${noRoomStudents.length} คน)</span></div>
             <div class="student-grid">${noRoomStudents.map(s => generateCardHTML(s)).join('')}</div></div>`;
         }
