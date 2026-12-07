@@ -3212,22 +3212,64 @@
         });
     }
 
+    // Activity registration uses both student registries, shared with camera and USB scans.
+    // One student ID represents one person even if the student appears in both registries.
+    function bioActivityStudentCatalog() {
+        const byId = new Map();
+        [...students, ...eduStudents].forEach(s => {
+            const id = String(s.id || '').trim();
+            if (!id || byId.has(id)) return;
+            byId.set(id, s);
+        });
+        return [...byId.values()];
+    }
+
+    function bioActivityRegistered(studentId, activityId) {
+        return activityRecords.some(r =>
+            String(r.studentId || '').trim() === String(studentId || '').trim() &&
+            String(r.actId) === String(activityId));
+    }
+
     async function openManualActivityCheck() {
-        let actId = document.getElementById('scan-act-select').value;
-        if(!actId) return Swal.fire("เตือน", "กรุณาเลือกกิจกรรมก่อนบันทึกข้อมูล", "warning");
- 
-        let act = activities.find(a => String(a.id) === String(actId));
- 
-        let stuOptions = students.map(s => `<option value="${s.id}">ห้อง ${s.room||'-'} | เลขที่ ${s.number||'-'} : ${s.fname} ${s.lname}</option>`).join('');
-        let htmlContent = `<div style="text-align:left;"><label>เลือกนักศึกษา:</label><select id="m-act-stu" class="swal2-input" style="width:100%;">${stuOptions}</select></div>`;
- 
-        const { value: formValues } = await Swal.fire({ title: '📝 ลงชื่อร่วมกิจกรรมรายบุคคล', html: htmlContent, showCancelButton: true, preConfirm: () => { return document.getElementById('m-act-stu').value; } });
-        if (formValues) {
-            let dup = activityRecords.find(r => r.studentId === formValues && String(r.actId) === String(actId));
-            if(dup) return Swal.fire("เตือน", "นักศึกษาคนนี้มีชื่อในกิจกรรมนี้แล้ว", "warning");
-            activityRecords.push({ id: Date.now(), studentId: formValues, actId: actId, timestamp: getThaiDateTime() });
-            saveToCloud(); renderActivityTable(); Swal.fire("สำเร็จ", "บันทึกเข้าร่วมกิจกรรมเรียบร้อย", "success");
-        }
+        const actId = document.getElementById('scan-act-select')?.value;
+        const act = activities.find(a => String(a.id) === String(actId));
+        if (!actId || !act) return Swal.fire('เตือน', 'กรุณาเลือกกิจกรรมที่ยังมีอยู่ก่อนลงชื่อ', 'warning');
+        const catalog = bioActivityStudentCatalog();
+        if (!catalog.length) return Swal.fire('ไม่มีรายชื่อ', 'กรุณาเพิ่มนักศึกษาในเมนู 1 หรือ 10 ก่อน', 'info');
+
+        const { value: selectedId } = await Swal.fire({
+            title: '📝 ลงชื่อร่วมกิจกรรมรายบุคคล',
+            html: '<div style="text-align:left"><label for="m-act-stu">เลือกนักศึกษาจากเมนู 1 หรือเมนู 10:</label><select id="m-act-stu" class="swal2-select" style="width:100%;margin:8px 0"></select></div>',
+            didOpen: () => {
+                const select = document.getElementById('m-act-stu');
+                select.add(new Option('— เลือกนักศึกษา —', ''));
+                catalog.forEach(s => {
+                    const id = String(s.id).trim();
+                    const inCourse = students.some(x => String(x.id || '').trim() === id);
+                    const label = inCourse ? `เมนู 1 • ห้อง ${s.room || '-'} ` : `เมนู 10 • ปี ${s.year || '-'} `;
+                    select.add(new Option(`${label}| ${id} • ${s.fname || ''} ${s.lname || ''}`, id));
+                });
+            },
+            showCancelButton: true,
+            confirmButtonText: 'บันทึกการเข้าร่วม',
+            cancelButtonText: 'ยกเลิก',
+            preConfirm: () => {
+                const id = document.getElementById('m-act-stu')?.value;
+                if (!id) { Swal.showValidationMessage('กรุณาเลือกนักศึกษา'); return false; }
+                return id;
+            }
+        });
+        if (!selectedId) return;
+        if (!activities.some(a => String(a.id) === String(actId)))
+            return Swal.fire('เตือน', 'กิจกรรมนี้ถูกลบไปแล้ว กรุณาเลือกกิจกรรมใหม่', 'warning');
+        if (!bioActivityStudentCatalog().some(s => String(s.id).trim() === String(selectedId)))
+            return Swal.fire('เตือน', 'ไม่พบรหัสนักศึกษาในทะเบียนปัจจุบัน', 'warning');
+        if (bioActivityRegistered(selectedId, actId))
+            return Swal.fire('เตือน', 'นักศึกษาคนนี้ลงชื่อกิจกรรมนี้แล้ว', 'warning');
+        activityRecords.push({ id: Date.now(), studentId: String(selectedId).trim(), actId, timestamp: getThaiDateTime() });
+        saveToCloud();
+        renderActivityTable();
+        Swal.fire('บันทึกในหน้าเว็บแล้ว', 'กรุณาตรวจสถานะซิงก์ข้อมูลก่อนปิดเว็บไซต์', 'success');
     }
 
     function updateActivityChart() {
@@ -5081,16 +5123,18 @@
         const scannedData = normalizeScannerText(decodedText);
         if (!scannedData) return null;
         const lower = scannedData.toLowerCase();
-        const allActivityStudents = [...students, ...eduStudents];
-
-        return allActivityStudents.find(s => {
+        const catalog = bioActivityStudentCatalog();
+        // Exact student ID first; QR cards in both registries encode their student ID.
+        const exact = catalog.find(s => String(s.id || '').trim() === scannedData);
+        if (exact) return exact;
+        const byEmail = catalog.filter(s => String(s.email || '').trim().toLowerCase() === lower && lower);
+        if (byEmail.length === 1) return byEmail[0];
+        // Legacy QR formats may wrap the student ID in a URL or other text.
+        const matches = catalog.filter(s => {
             const id = String(s.id || '').trim();
-            const email = String(s.email || '').trim().toLowerCase();
-            const fullName = `${s.fname || ''} ${s.lname || ''}`.trim();
-            return (id && (scannedData === id || scannedData.includes(id))) ||
-                   (email && (lower === email || lower.includes(email))) ||
-                   (fullName && scannedData === fullName);
-        }) || null;
+            return id && scannedData.includes(id);
+        });
+        return matches.length === 1 ? matches[0] : null;
     }
 
     function showScanStudentCardSuccess(student, type, options = {}) {
@@ -5167,9 +5211,9 @@
 
         if (type === 'activity') {
             let actId = document.getElementById('scan-act-select').value;
-            if(!actId) return Swal.fire("เตือน", "กรุณาเลือกกิจกรรมก่อนบันทึกข้อมูล", "warning");
+            if(!actId || !activities.some(a => String(a.id) === String(actId))) return Swal.fire("เตือน", "กรุณาเลือกกิจกรรมที่ยังมีอยู่", "warning");
 
-            let dup = activityRecords.find(r => String(r.studentId) === String(student.id) && String(r.actId) === String(actId));
+            let dup = bioActivityRegistered(student.id, actId);
             if(dup) return Swal.fire("เตือน", "นักศึกษาคนนี้สแกนเข้าร่วมกิจกรรมไปแล้ว!", "warning").then(() => document.getElementById('usb-scanner-act').focus());
 
             activityRecords.push({ id: Date.now(), studentId: student.id, actId: actId, timestamp: getThaiDateTime() });
@@ -5331,7 +5375,8 @@ function bioAddSyncStatus() {
  
         if (type === 'activity') {
             let actId = document.getElementById('scan-act-select').value;
-            let dup = activityRecords.find(r => String(r.studentId) === String(student.id) && String(r.actId) === String(actId));
+            if (!actId || !activities.some(a => String(a.id) === String(actId))) { stopScanner(); return Swal.fire("เตือน", "กรุณาเลือกกิจกรรมที่ยังมีอยู่", "warning"); }
+            let dup = bioActivityRegistered(student.id, actId);
             stopScanner();
             if(dup) return Swal.fire("เตือน", "นักศึกษาคนนี้สแกนเข้าร่วมกิจกรรมไปแล้ว!", "warning").then(()=>startScanner(activeScannerType));
 
