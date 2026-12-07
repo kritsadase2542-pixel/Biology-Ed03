@@ -5821,6 +5821,71 @@ function bioAddSyncStatus() {
             });
         }
 
+        // Read-only online submission visibility: charts use `submissions`, while the
+        // legacy assignment table above only uses `records`. Show submitted-but-not-
+        // graded work here without mutating either collection or manufacturing grades.
+        if (asnT) {
+            const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g, c =>
+                ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+            const taskById = new Map(tasks.map(t => [String(t.id), t]));
+            const thaiMonths = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน',
+                'กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
+            const onlineDate = value => {
+                const raw=String(value||'');
+                const iso=raw.match(/(\d{4}-\d{2}-\d{2})/);
+                if (iso) return iso[1];
+                const th=raw.match(/(?:วันที่\s*)?(\d{1,2})\s+([^\s]+)\s+(\d{4})/);
+                if (th) {
+                    const month=thaiMonths.indexOf(th[2]);
+                    const year=Number(th[3]) > 2400 ? Number(th[3])-543 : Number(th[3]);
+                    if (month>=0) return `${year}-${String(month+1).padStart(2,'0')}-${String(Number(th[1])).padStart(2,'0')}`;
+                }
+                return '';
+            };
+            const onlineRows=[];
+            submissions.forEach(sub => {
+                const task=taskById.get(String(sub.taskId));
+                if (!task) return; // Not counted by the charts either.
+                const email=String(sub.email||'').trim().toLowerCase();
+                const stu=students.find(x=>String(x.email||'').trim().toLowerCase()===email);
+                if (!stu) return;
+                const room=String(task.room||stu.room||'');
+                if (frAsn!=='all' && !bioStudentRoomMatches(room,frAsn)) return;
+                if (fsAsnVal!=='all' && String(task.subject||'')!==String(fsAsnVal)) return;
+                const date=onlineDate(sub.timestamp);
+                if (fdAsnVal && date!==fdAsnVal) return;
+                if (!studentMatchesNameSearch(stu,fnAsnVal)) return;
+                const detail=`[Online] ${task.title||''}`;
+                const alreadyRecorded=records.some(r=>r?.type==='assignment' &&
+                    String(r.id||'')===String(stu.id||'') && String(r.detail||'')===detail);
+                if (alreadyRecorded) return;
+                onlineRows.push({stu,task,sub,room});
+            });
+            if (onlineRows.length) {
+                asnT.insertAdjacentHTML('beforeend',
+                    '<tr class="table-group-header"><td colspan="8">📤 การส่งงานออนไลน์ที่ยังไม่มีรายการในประวัติคะแนน (อ่านอย่างเดียว)</td></tr>');
+                onlineRows.forEach(({stu,task,sub}) => {
+                    const status=sub.isGraded ? `บันทึกคะแนนออนไลน์: ${esc(sub.score??'—')} / ${esc(task.maxScore??'—')} (ยังไม่พบในประวัติคะแนน)`
+                        : `ส่งแล้ว • รอตรวจ/บันทึกคะแนน`;
+                    const late=sub.isLate ? ' • ส่งล่าช้า' : '';
+                    const cells=[esc(stu.number||'-'),esc(stu.id||'-'),
+                        `${esc(stu.fname||'')} ${esc(stu.lname||'')}`,
+                        esc(sub.timestamp||'ไม่ระบุเวลา'),esc(task.subject||'-'),
+                        esc(`[Online] ${task.title||''}`),esc(status+late),
+                        'ดูงานในเมนูตรวจภาระงาน'];
+                    const tr=document.createElement('tr');
+                    tr.style.background='#eef8ff';
+                    cells.forEach((v,i)=>{
+                        const td=document.createElement('td');
+                        if(i===2||i===5||i===7)td.style.textAlign='left';
+                        td.innerHTML=v;
+                        tr.appendChild(td);
+                    });
+                    asnT.appendChild(tr);
+                });
+            }
+        }
+
         updateAttendanceChart();
         updateAttendanceGenderChart();
         updateAssignmentChart();
