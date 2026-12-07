@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Biology Shared 9–10 — Stage 2 Read-only</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<style>
+:root{font-family:system-ui,'Tahoma',sans-serif;color:#12372d;background:#eef7f1}*{box-sizing:border-box}body{margin:0;padding:22px}main{max-width:920px;margin:auto}h1{font-size:1.45rem}h2{font-size:1.05rem}p{line-height:1.6}.card{background:white;border:1px solid #cbded2;border-radius:14px;padding:20px;margin:16px 0;box-shadow:0 3px 15px #16391b0d}.notice{background:#fff5da;border-left:5px solid #c38308;padding:12px}label{display:block;margin:10px 0 5px;font-weight:600}input{width:100%;padding:12px;border:1px solid #97b9a5;border-radius:8px}button{border:0;background:#176f4d;color:#fff;padding:11px 17px;border-radius:8px;margin:12px 8px 0 0;cursor:pointer}button:disabled{opacity:.4;cursor:default}.sub{background:#e0ede6;color:#12372d}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.metric{background:#eef7f1;border-radius:10px;padding:12px}.num{font-size:2rem;font-weight:750}small{color:#47645a}.ok{color:#116a41}.bad{color:#b6362f}#status{white-space:pre-wrap}pre{white-space:pre-wrap;word-break:break-word;background:#f4f7f5;padding:12px;border-radius:8px}table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{text-align:left;padding:9px;border-bottom:1px solid #e6eee9}.hide{display:none}
+</style></head><body><main>
+<h1>Biology Education — เมนู 9 และ 10 (ทดสอบอ่านอย่างเดียว)</h1>
+<p class="notice"><strong>ไฟล์ทดสอบแยก ไม่ใช่ระบบหลัก</strong> ไม่มี Firebase ไม่มีคำสั่งเพิ่ม/แก้ไข/ลบ/กู้คืน หรืออัปโหลดข้อมูล ไม่แทนที่ <code>biology-test.html</code> และไม่บันทึกข้อมูลนักศึกษาใด ๆ</p>
+<section class="card"><h2>1. เข้าสู่ระบบ Supabase Auth</h2><label for="email">อีเมลบัญชี Supabase Auth</label><input id="email" type="email" autocomplete="username" placeholder="อีเมลที่ใช้ใน Step 25"><label for="password">รหัสผ่าน</label><input id="password" type="password" autocomplete="current-password"><button id="login">เข้าสู่ระบบ</button><button class="sub" id="logout">ออกจากระบบ</button><p id="user">ยังไม่ได้ตรวจสอบบัญชี</p><p id="status" role="status"></p></section>
+<section class="card"><h2>2. ตรวจข้อมูลจากตารางกลาง</h2><button id="refresh">อ่านข้อมูลใหม่</button><div class="grid" id="stats"><div class="metric">ยังไม่ได้อ่านข้อมูล</div></div><p><small>0 รายการในตารางใหม่เป็นค่าที่คาดได้ก่อนย้ายข้อมูลเก่า ไม่ได้แปลว่าข้อมูลเดิมสูญหาย</small></p></section>
+<section class="card"><h2>3. ตรวจรายการล่าสุด (ไม่เปิดเผยข้อมูลละเอียด)</h2><div id="recent">รออ่านข้อมูล</div></section>
+<section class="card"><h2>หมายเหตุสำหรับผู้ดูแลระบบ</h2><p>บัญชีอาจารย์ใหม่ต้องมีแถวใน <code>biology_shared_members</code> และมี <code>approved = true</code> ก่อนใช้งานตารางกลางได้ การสมัคร Supabase Auth เพียงอย่างเดียวไม่ได้ให้สิทธิ์เข้าถึงข้อมูลทันที</p><p>ทดสอบกับบัญชี Super Admin ก่อน แล้วจึงเพิ่มบัญชีทดสอบที่ได้รับอนุมัติผ่านขั้นตอนแยก โดยไม่เปลี่ยนสิทธิ์ผ่านหน้า HTML นี้</p></section>
+</main><script>
+'use strict';
+const URL='https://ficccgakuciwkpzbhpwk.supabase.co';
+const KEY='sb_publishable_Fd5KCIVH6wGX6386leUwFg_KjCR7g5n';
+const el=id=>document.getElementById(id);
+const client=window.supabase?.createClient(URL,KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+function message(v,error=false){el('status').textContent=v;el('status').className=error?'bad':'ok'}
+function metric(label,num){const div=document.createElement('div');div.className='metric';const name=document.createElement('div');name.textContent=label;const n=document.createElement('div');n.className='num';n.textContent=String(num);div.append(name,n);return div}
+async function authState(){const {data:{user},error}=await client.auth.getUser();if(error||!user){el('user').textContent='ยังไม่เข้าสู่ระบบ';return null}el('user').textContent='เข้าสู่ระบบแล้ว: '+user.email;return user}
+async function reload(){if(!client){message('โหลด Supabase SDK ไม่สำเร็จ',true);return}const user=await authState();if(!user){message('กรุณาเข้าสู่ระบบก่อน',true);return}message('กำลังตรวจสอบสิทธิ์และอ่านข้อมูล...');el('recent').replaceChildren();el('stats').replaceChildren();try{
+const membership=await client.from('biology_shared_members').select('role,approved').eq('user_id',user.id).maybeSingle();if(membership.error)throw membership.error;
+const m=membership.data;if(!m||!m.approved){message('บัญชีนี้ยังไม่ได้รับอนุมัติสำหรับเมนู 9–10 — ไม่แสดงข้อมูล',true);el('recent').textContent='ไม่มีสิทธิ์อ่านข้อมูลส่วนกลาง';return}
+const schemas=[['ทะเบียนครุศาสตร์ เมนู 10','biology_shared_students'],['กิจกรรม เมนู 9','biology_shared_activities'],['เช็กชื่อกิจกรรม เมนู 9','biology_shared_attendance']];
+for(const [label,table] of schemas){const r=await client.from(table).select('id',{count:'exact',head:true}).is('deleted_at',null);if(r.error)throw new Error(`${table}: ${r.error.message}`);el('stats').append(metric(label,r.count??0))}
+el('stats').append(metric('สิทธิ์บัญชี',m.role));
+const r=await client.from('biology_shared_activities').select('id,created_at').is('deleted_at',null).order('created_at',{ascending:false}).limit(10);if(r.error)throw r.error;
+if(!r.data?.length){el('recent').textContent='ยังไม่มีกิจกรรมในตารางกลาง'}else{const table=document.createElement('table');const head=document.createElement('tr');['รหัสกิจกรรม','สร้างเมื่อ'].forEach(s=>{const th=document.createElement('th');th.textContent=s;head.append(th)});table.append(head);r.data.forEach(x=>{const row=document.createElement('tr');[x.id,x.created_at].forEach(v=>{const td=document.createElement('td');td.textContent=String(v||'');row.append(td)});table.append(row)});el('recent').append(table)}
+message('อ่านข้อมูลสำเร็จ (ไม่มีการเขียนข้อมูล)');
+}catch(e){message('อ่านข้อมูลไม่สำเร็จ: '+(e?.message||e),true)}}
+el('login').addEventListener('click',async()=>{if(!client)return message('Supabase SDK ไม่พร้อม',true);const email=el('email').value.trim(),password=el('password').value;if(!email||!password)return message('กรอกอีเมลและรหัสผ่าน',true);el('login').disabled=true;try{const r=await client.auth.signInWithPassword({email,password});if(r.error)throw r.error;el('password').value='';await reload()}catch(e){message('เข้าสู่ระบบไม่สำเร็จ: '+e.message,true)}finally{el('login').disabled=false}});
+el('logout').addEventListener('click',async()=>{await client?.auth.signOut();el('user').textContent='ออกจากระบบแล้ว';el('stats').replaceChildren();el('recent').textContent='รออ่านข้อมูล';message('ออกจากระบบแล้ว')});
+el('refresh').addEventListener('click',reload);if(!client)message('ไม่พบ Supabase SDK: ตรวจอินเทอร์เน็ตหรือการบล็อก CDN',true);
+</script></body></html>
