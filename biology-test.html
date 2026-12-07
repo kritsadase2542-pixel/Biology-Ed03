@@ -3230,6 +3230,7 @@
             String(r.actId) === String(activityId));
     }
 
+    // Searchable manual activity registration: both student registries, class/year filter.
     async function openManualActivityCheck() {
         const actId = document.getElementById('scan-act-select')?.value;
         const act = activities.find(a => String(a.id) === String(actId));
@@ -3237,32 +3238,64 @@
         const catalog = bioActivityStudentCatalog();
         if (!catalog.length) return Swal.fire('ไม่มีรายชื่อ', 'กรุณาเพิ่มนักศึกษาในเมนู 1 หรือ 10 ก่อน', 'info');
 
+        const getGroup = s => students.some(x => String(x.id || '').trim() === String(s.id || '').trim())
+            ? `ห้อง: ${String(s.room || 'ไม่ระบุห้อง').trim()}`
+            : `ครุศาสตร์ ปี: ${String(s.year || 'ไม่ระบุปี').trim()}`;
+        const groupNames = [...new Set(catalog.map(getGroup))].sort((a,b) => a.localeCompare(b,'th'));
+        let filtered = [];
         const { value: selectedId } = await Swal.fire({
             title: '📝 ลงชื่อร่วมกิจกรรมรายบุคคล',
-            html: '<div style="text-align:left"><label for="m-act-stu">เลือกนักศึกษาจากเมนู 1 หรือเมนู 10:</label><select id="m-act-stu" class="swal2-select" style="width:100%;margin:8px 0"></select></div>',
+            width: 'min(650px, 96vw)',
+            html: `<div style="text-align:left;display:grid;gap:10px">
+              <label for="m-act-group">กรองตามห้องเรียน / ปีการศึกษา</label>
+              <select id="m-act-group" class="swal2-select" style="width:100%;margin:0;box-sizing:border-box"></select>
+              <label for="m-act-search">ค้นหาด้วยชื่อ นามสกุล หรือรหัสนักศึกษา</label>
+              <input id="m-act-search" type="search" class="swal2-input" style="width:100%;margin:0;box-sizing:border-box" placeholder="พิมพ์ชื่อหรือรหัสนักศึกษา" autocomplete="off">
+              <label for="m-act-stu">เลือกนักศึกษาจากผลค้นหา</label>
+              <select id="m-act-stu" class="swal2-select" size="6" style="width:100%;margin:0;box-sizing:border-box;min-height:160px"></select>
+              <div id="m-act-count" role="status" style="font-size:13px;color:#53686b"></div>
+            </div>`,
             didOpen: () => {
+                const group = document.getElementById('m-act-group');
+                const search = document.getElementById('m-act-search');
                 const select = document.getElementById('m-act-stu');
-                select.add(new Option('— เลือกนักศึกษา —', ''));
-                catalog.forEach(s => {
-                    const id = String(s.id).trim();
-                    const inCourse = students.some(x => String(x.id || '').trim() === id);
-                    const label = inCourse ? `เมนู 1 • ห้อง ${s.room || '-'} ` : `เมนู 10 • ปี ${s.year || '-'} `;
-                    select.add(new Option(`${label}| ${id} • ${s.fname || ''} ${s.lname || ''}`, id));
-                });
+                const count = document.getElementById('m-act-count');
+                group.add(new Option('ทุกห้องเรียน / ทุกปีการศึกษา', ''));
+                groupNames.forEach(g => group.add(new Option(g, g)));
+                const refresh = () => {
+                    const query = search.value.trim().toLocaleLowerCase();
+                    filtered = catalog.filter(st => {
+                        if (group.value && getGroup(st) !== group.value) return false;
+                        const terms = `${st.id || ''} ${st.fname || ''} ${st.lname || ''}`.toLocaleLowerCase();
+                        return !query || terms.includes(query) ||
+                            `${st.fname || ''}${st.lname || ''}`.toLocaleLowerCase().includes(query.replace(/\s+/g,''));
+                    }).sort((x,y) => `${x.fname || ''} ${x.lname || ''}`.localeCompare(`${y.fname || ''} ${y.lname || ''}`,'th'));
+                    select.replaceChildren();
+                    // Keep the list compact; refine the search when there are too many results.
+                    filtered.slice(0,100).forEach(st => select.add(new Option(
+                        `${st.id} • ${st.fname || ''} ${st.lname || ''} (${getGroup(st)})`, String(st.id).trim()
+                    )));
+                    select.selectedIndex = -1; // Never auto-submit the first name.
+                    count.textContent = `พบ ${filtered.length} คน${filtered.length > 100 ? ' (แสดง 100 คนแรก กรุณาพิมพ์ค้นหาเพิ่ม)' : ''}`;
+                };
+                group.addEventListener('change', refresh);
+                search.addEventListener('input', refresh);
+                refresh();
+                search.focus();
             },
             showCancelButton: true,
             confirmButtonText: 'บันทึกการเข้าร่วม',
             cancelButtonText: 'ยกเลิก',
             preConfirm: () => {
                 const id = document.getElementById('m-act-stu')?.value;
-                if (!id) { Swal.showValidationMessage('กรุณาเลือกนักศึกษา'); return false; }
+                if (!id) { Swal.showValidationMessage('กรุณาค้นหาและเลือกนักศึกษาจากรายการก่อน'); return false; }
                 return id;
             }
         });
         if (!selectedId) return;
         if (!activities.some(a => String(a.id) === String(actId)))
             return Swal.fire('เตือน', 'กิจกรรมนี้ถูกลบไปแล้ว กรุณาเลือกกิจกรรมใหม่', 'warning');
-        if (!bioActivityStudentCatalog().some(s => String(s.id).trim() === String(selectedId)))
+        if (!bioActivityStudentCatalog().some(st => String(st.id).trim() === String(selectedId)))
             return Swal.fire('เตือน', 'ไม่พบรหัสนักศึกษาในทะเบียนปัจจุบัน', 'warning');
         if (bioActivityRegistered(selectedId, actId))
             return Swal.fire('เตือน', 'นักศึกษาคนนี้ลงชื่อกิจกรรมนี้แล้ว', 'warning');
