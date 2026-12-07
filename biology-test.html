@@ -5495,137 +5495,103 @@ function bioAddSyncStatus() {
         });
     }
 
+    // Charts show only work with an actual saved assignment score.
+    // Online uploads in `submissions` are displayed separately in the table;
+    // they are NOT proof of a graded assignment and never create a 100% bar.
+    function bioAssignmentScoreRowsFor(room, subject) {
+        return records.filter(r => r && r.type === 'assignment' &&
+            (subject === 'all' || String(r.subject) === String(subject)) &&
+            bioStudentRoomMatches(String(r.room || students.find(s => String(s.id) === String(r.id))?.room || ''), room) &&
+            r.score !== null && r.score !== undefined && String(r.score).trim() !== '' &&
+            Number.isFinite(Number(r.score)));
+    }
+
+    function bioAssignmentScoredStats(room, subject, student) {
+        const roomTasks = tasks.filter(t => t.room === room && (subject === 'all' || t.subject === subject));
+        const scoreRows = bioAssignmentScoreRowsFor(room, subject).filter(r => String(r.id) === String(student.id));
+        // One scored task counts once; never count submissions or duplicate score records.
+        const scoredKeys = new Set();
+        scoreRows.forEach(r => {
+            const detail = String(r.detail || '').replace(/^\[Online\]\s*/, '').trim();
+            const task = roomTasks.find(t => detail === String(t.title || '').trim() ||
+                String(r.taskId || '') === String(t.id));
+            if (task) scoredKeys.add(String(task.id));
+        });
+        return {total:roomTasks.length, scored:scoredKeys.size};
+    }
+
     function updateAssignmentGenderChart() {
-        let canvas = document.getElementById('assignmentGenderChart');
-        if(!canvas) return;
-
-        let fsEle = document.getElementById('filter-subject-asn');
-        let fs = fsEle ? fsEle.value : 'all';
-        let fr = currentHistoryAsnRoom;
- 
-        let roomsToRender = fr === 'all' ? bioRosterRooms() : [fr];
-        let totalMaleTasks = 0; let submittedMaleTasks = 0;
-        let totalFemaleTasks = 0; let submittedFemaleTasks = 0;
-
-        roomsToRender.forEach(room => {
-            let roomTasks = tasks.filter(t => t.room === room && (fs==='all' || t.subject===fs)).length;
-            let stuInRoom = students.filter(s => s.room === room);
- 
-            stuInRoom.forEach(stu => {
-                let gStr = stu.gender || 'ไม่ระบุ';
-                let stuSubs = submissions.filter(sub => sub.email === stu.email);
-                let validSubCount = stuSubs.filter(sub => tasks.some(t => t.id === sub.taskId && t.room === room && (fs==='all' || t.subject===fs))).length;
- 
-                if (gStr === 'ชาย') {
-                    totalMaleTasks += roomTasks;
-                    submittedMaleTasks += validSubCount;
-                } else if (gStr === 'หญิง') {
-                    totalFemaleTasks += roomTasks;
-                    submittedFemaleTasks += validSubCount;
-                }
+        const canvas = document.getElementById('assignmentGenderChart');
+        if (!canvas) return;
+        const fs = document.getElementById('filter-subject-asn')?.value || 'all';
+        const fr = currentHistoryAsnRoom;
+        const rooms = fr === 'all' ? bioRosterRooms() : [fr];
+        let totalM=0, scoredM=0, totalF=0, scoredF=0;
+        rooms.forEach(room => {
+            students.filter(s => s.room === room).forEach(stu => {
+                const stat = bioAssignmentScoredStats(room,fs,stu);
+                if (stu.gender === 'ชาย') {totalM+=stat.total; scoredM+=stat.scored;}
+                if (stu.gender === 'หญิง') {totalF+=stat.total; scoredF+=stat.scored;}
             });
         });
-
-        let mPerc = totalMaleTasks === 0 ? 0 : Math.floor((submittedMaleTasks / totalMaleTasks) * 100);
-        let fPerc = totalFemaleTasks === 0 ? 0 : Math.floor((submittedFemaleTasks / totalFemaleTasks) * 100);
-
-        if(assignmentGenderChartInstance) { assignmentGenderChartInstance.destroy(); }
- 
+        const mPerc=totalM ? Math.floor(100*scoredM/totalM):0;
+        const fPerc=totalF ? Math.floor(100*scoredF/totalF):0;
+        if (assignmentGenderChartInstance) assignmentGenderChartInstance.destroy();
         assignmentGenderChartInstance = new Chart(canvas, {
-            type: 'bar',
-            data: {
-                labels: ['นักศึกษาชาย', 'นักศึกษาหญิง'],
-                datasets: [{
-                    label: 'ร้อยละการส่งงานเทียบตามเพศ (%)',
-                    data: [mPerc, fPerc],
-                    backgroundColor: ['rgba(41, 128, 185, 0.8)', 'rgba(192, 57, 43, 0.8)'],
-                    borderColor: ['rgba(41, 128, 185, 1)', 'rgba(192, 57, 43, 1)'],
-                    borderWidth: 1
-                }]
-            },
-            options: {
-                responsive: true,
-                scales: { 
-                    y: { beginAtZero: true, max: 100, ticks: {font:{family:'Sarabun'}} }, 
-                    x: { ticks: {font:{family:'Sarabun'}} } 
-                }
-            },
-            plugins: [chartDataLabelsPlugin]
+            type:'bar',
+            data:{labels:['นักศึกษาชาย','นักศึกษาหญิง'],datasets:[{
+                label:'ร้อยละงานที่บันทึกคะแนนแล้ว (%)',
+                data:[mPerc,fPerc],
+                backgroundColor:['rgba(41,128,185,0.8)','rgba(192,57,43,0.8)'],
+                borderWidth:1
+            }]},
+            options:{responsive:true,scales:{y:{beginAtZero:true,max:100},x:{ticks:{font:{family:'Sarabun'}}}}},
+            plugins:[chartDataLabelsPlugin]
         });
     }
 
     function updateAssignmentChart() {
-        let canvas = document.getElementById('assignmentChart');
-        if(!canvas) return;
- 
-        let fsEle = document.getElementById('filter-subject-asn');
-        let fs = fsEle ? fsEle.value : 'all';
-        let fr = currentHistoryAsnRoom;
- 
-        let roomsToRender = fr === 'all' ? bioRosterRooms() : [fr];
-        let labels = [];
-        let data = [];
-        let bgColors = [];
-        let summary = { pass:{m:0, f:0}, warn:{m:0, f:0}, fail:{m:0, f:0} };
- 
-        roomsToRender.forEach(room => {
-            let roomTasks = tasks.filter(t => t.room === room && (fs==='all' || t.subject===fs)).length;
-            let stuInRoom = students.filter(s => s.room === room).sort((a,b) => (parseInt(a.number)||999) - (parseInt(b.number)||999));
- 
-            stuInRoom.forEach(stu => {
-                let stuSubs = submissions.filter(sub => sub.email === stu.email);
-                let validSubCount = stuSubs.filter(sub => tasks.some(t => t.id === sub.taskId && t.room === room && (fs==='all' || t.subject===fs))).length;
- 
-                let sPerc = roomTasks === 0 ? 100 : Math.floor((validSubCount / roomTasks) * 100);
- 
-                let gStr = stu.gender || 'ไม่ระบุ';
-                labels.push(`${stu.fname} ${stu.lname ? stu.lname.charAt(0)+'.' : ''} (${gStr})`);
-                data.push(sPerc);
- 
-                if(sPerc >= asnPassPercent) { 
-                    bgColors.push('rgba(46, 204, 113, 0.8)'); 
-                    if(gStr==='ชาย') summary.pass.m++; else summary.pass.f++; 
-                }
-                else if(sPerc >= asnPassPercent - 5) { 
-                    bgColors.push('rgba(243, 156, 18, 0.8)'); 
-                    if(gStr==='ชาย') summary.warn.m++; else summary.warn.f++; 
-                }
-                else { 
-                    bgColors.push('rgba(231, 76, 60, 0.8)'); 
-                    if(gStr==='ชาย') summary.fail.m++; else summary.fail.f++; 
-                }
+        const canvas = document.getElementById('assignmentChart');
+        if (!canvas) return;
+        const fs = document.getElementById('filter-subject-asn')?.value || 'all';
+        const fr = currentHistoryAsnRoom;
+        const rooms = fr === 'all' ? bioRosterRooms() : [fr];
+        const labels=[], values=[], colors=[];
+        const summary = {pass:{m:0,f:0},warn:{m:0,f:0},fail:{m:0,f:0}};
+        let assignedCount=0, scoredCount=0;
+        rooms.forEach(room => {
+            const roomTasks=tasks.filter(t=>t.room===room&&(fs==='all'||t.subject===fs));
+            assignedCount+=roomTasks.length;
+            students.filter(s=>s.room===room).sort((a,b)=>(parseInt(a.number)||999)-(parseInt(b.number)||999)).forEach(stu=>{
+                const stat=bioAssignmentScoredStats(room,fs,stu);
+                // No scored item means no evidence for this student's bar.
+                if (!stat.total || !stat.scored) return;
+                scoredCount+=stat.scored;
+                const percent=Math.min(100,Math.floor(100*stat.scored/stat.total));
+                const sex=stu.gender==='ชาย'?'m':'f';
+                labels.push(`${stu.fname} ${stu.lname ? stu.lname.charAt(0)+'.' : ''} (${stu.gender||'ไม่ระบุ'})`);
+                values.push(percent);
+                if(percent>=asnPassPercent){colors.push('rgba(46,204,113,0.8)');summary.pass[sex]++;}
+                else if(percent>=asnPassPercent-5){colors.push('rgba(243,156,18,0.8)');summary.warn[sex]++;}
+                else {colors.push('rgba(231,76,60,0.8)');summary.fail[sex]++;}
             });
         });
-
-        let sumText = document.getElementById('asn-summary-text');
-        if (sumText) {
-            sumText.innerHTML = `สรุปการส่งงาน (เกณฑ์ผ่าน ${asnPassPercent}%): <br>
-                🟢 <span style="color:#27ae60;">ผ่านเกณฑ์ (>=${asnPassPercent}%): ชาย ${summary.pass.m} คน, หญิง ${summary.pass.f} คน</span> | 
-                🟠 <span style="color:#e67e22;">เสี่ยง (ต่ำกว่าเกณฑ์นิดหน่อย): ชาย ${summary.warn.m} คน, หญิง ${summary.warn.f} คน</span> | 
-                🔴 <span style="color:#c0392b;">ไม่ผ่าน (<${asnPassPercent - 5}%): ชาย ${summary.fail.m} คน, หญิง ${summary.fail.f} คน</span>`;
+        const sumText=document.getElementById('asn-summary-text');
+        if(sumText){
+            if(!assignedCount || !scoredCount){
+                sumText.textContent = !assignedCount
+                    ? 'ยังไม่มีงานที่มอบหมายในห้อง/วิชาที่เลือก — ไม่สามารถคำนวณร้อยละการส่งงานได้'
+                    : 'ยังไม่มีบันทึกคะแนนการส่งงานที่ตรงกับภาระงานในห้อง/วิชาที่เลือก — ไม่แสดงกราฟ 100%';
+            } else {
+                sumText.textContent=`กราฟเฉพาะรายการที่บันทึกคะแนนแล้ว (เกณฑ์ผ่าน ${asnPassPercent}%): ผ่าน ${summary.pass.m+summary.pass.f} คน | ใกล้เกณฑ์ ${summary.warn.m+summary.warn.f} คน | ไม่ผ่าน ${summary.fail.m+summary.fail.f} คน (ไม่รวมงานที่ส่งแต่ยังไม่บันทึกคะแนน)`;
+            }
         }
-
-        if(assignmentChartInstance) { assignmentChartInstance.destroy(); }
- 
-        assignmentChartInstance = new Chart(canvas, {
-            type: 'bar',
-            data: {
-                labels: labels,
-                datasets: [{
-                    label: `ร้อยละการส่งงาน (%)`,
-                    data: data,
-                    backgroundColor: bgColors,
-                    borderWidth: 1
-                }]
-            },
-            options: {
-                responsive: true,
-                scales: { 
-                    y: { beginAtZero: true, max: 100, ticks: {font:{family:'Sarabun'}} }, 
-                    x: { ticks: {font:{family:'Sarabun'}} } 
-                }
-            },
-            plugins: [chartDataLabelsPlugin]
+        if(assignmentChartInstance) assignmentChartInstance.destroy();
+        assignmentChartInstance=new Chart(canvas,{
+            type:'bar',
+            data:{labels,datasets:[{label:'ร้อยละงานที่บันทึกคะแนนแล้ว (%)',data:values,backgroundColor:colors,borderWidth:1}]},
+            options:{responsive:true,scales:{y:{beginAtZero:true,max:100},x:{ticks:{font:{family:'Sarabun'}}}}},
+            plugins:[chartDataLabelsPlugin]
         });
     }
 
